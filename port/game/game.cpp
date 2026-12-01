@@ -145,6 +145,24 @@ bool Game::init(const std::string& data, const std::string& mods) {
         if (text.load(dataDir + "/e_pda.gxt"))
             for (size_t i = 0; i < text.count(); ++i) pdaText_.push_back(text.get(i));
     }
+    {   // PDA Email (cEmailApp): EmailText "EMAIL" (e_email.gxt: subjects + From:/Subject: labels) and the per-sender
+        // body files. Body order matches emailBody()'s switch in cutscene.cpp (EmJunk, EmJunk2, EMKEN, EMKOR, EMCHAN,
+        // EMZHOU, EMHEST, EMMOB, EMBIKE, EMXIN, EM_DEA). All are the user's own extracted GXT; optional.
+        GxtFile text;
+        emailText_.clear();
+        if (text.load(dataDir + "/e_email.gxt"))
+            for (size_t i = 0; i < text.count(); ++i) emailText_.push_back(text.get(i));
+        static const char* kEmailBodyFiles[] = {"e_emjunk", "e_emjunk2", "e_emken", "e_emkor", "e_emchan",
+                                                "e_emzhou", "e_emhest", "e_emmob", "e_embike", "e_emxin", "e_em_dea"};
+        emailBodies_.clear();
+        for (const char* f : kEmailBodyFiles) {
+            std::vector<std::u16string> table;
+            GxtFile g;
+            if (g.load(dataDir + "/" + f + ".gxt"))
+                for (size_t i = 0; i < g.count(); ++i) table.push_back(g.get(i));
+            emailBodies_.push_back(std::move(table));
+        }
+    }
     uiText_.load(dataDir);   // e_stats.gxt: the PDA Stats labels (optional; pdaGxt falls back to "#id" if absent)
     pda.loadTheme(dataDir);  // SS_PdaSprites: the PDA app-title banner art (optional; themeLoaded() gates its use)
     pda.loadBody(dataDir, Assets_PdaThemeTableResId());   // the PDA device body: the theme's bezel DXT from game.pak
@@ -2558,6 +2576,15 @@ void Game::openPda() {
             c->setAddressProvider([this](uint16_t id) { return pdaCoText(id); });   // e_pda_co.gxt address strings
             c->loadSheet(dataDir);   // SS_Contacts: the contact avatar art (your own extracted sheet)
             return c;
+        }
+        if (id == (int)pda::kAppEmail) {
+            auto e = std::make_unique<pdaemail::EmailApp>((int)pda::kAppEmail);
+            e->init(&emails_,
+                    [this](uint16_t sender) { return mainText(sender); },         // GlobalText sender name
+                    [this](uint16_t idx) { return emailText(idx); },              // e_email.gxt (labels + subjects)
+                    [this](uint16_t s, uint16_t b) { return emailBody(s, b); });  // per-sender body file
+            e->loadSheet(dataDir);   // SS_Email: the envelope sprites (your own extracted sheet)
+            return e;
         }
         return std::make_unique<StatsPdaApp>(id, *this);
     };

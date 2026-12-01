@@ -88,6 +88,11 @@ void DevMenu::build(Game& g) {
             g.mission.reset();
             status_ = g.startMission("kena02") ? "Started kena02." : "kena02 could not start.";
         });
+        action("Start: Drive to Ling / lose the cops (kena10)", [this, &g] {
+            g.stopSequence();
+            g.mission.reset();
+            status_ = g.startMission("kena10") ? "Started kena10." : "kena10 could not start.";
+        });
         action("Stop the mission", [this, &g] {
             g.mission.reset();
             g.stopSequence();
@@ -97,6 +102,15 @@ void DevMenu::build(Game& g) {
                           g.blips.end());
             g.hudText.deleteQueue();
             status_ = "Mission stopped.";
+        });
+        action("Send test emails (PDA inbox)", [this, &g] {
+            // Dev tool: push the real traced SendEmail triples so the Email app can be seen populated. These are the
+            // exact (sender, subject, body) the early missions send (cKEN_A03 dealer-tip, cXIN_01, cHES_A04); real GXT
+            // content, not invented -- the port does not yet run the mission SendEmail path, so this stands in for it.
+            g.sendEmail(0x3f9, 0x5cd, 0x56b, true);   // cKEN_A03::ShowEmail: a dealer tip-off
+            g.sendEmail(0x3ed, 0x5be, 0x52f, true);   // cXIN_01::SendEmail  (EMXIN)
+            g.sendEmail(0x3a7, 0x549, 0x534, true);   // cHES_A04::SendEmail (EMHEST)
+            status_ = "Queued 3 test emails.";
         });
         break;
     }

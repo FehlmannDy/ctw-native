@@ -1702,10 +1702,12 @@ private:
 }
 
 std::unique_ptr<Mission> KenA02_Create();   // kena02.cpp ("Pursuit Farce", the dojo melee tutorial)
+std::unique_ptr<Mission> KenA10_Create();   // kena10.cpp (drive Kenny's car to Ling, then the lose-the-cops tutorial)
 
 std::unique_ptr<Mission> Mission_Create(const std::string& name) {
     if (name == "kena01") return std::make_unique<KenA01>();
     if (name == "kena02") return KenA02_Create();
+    if (name == "kena10") return KenA10_Create();
     return nullptr;
 }
 

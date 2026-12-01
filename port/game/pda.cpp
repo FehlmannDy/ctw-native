@@ -741,7 +741,7 @@ struct GalleryEntry { const char* name; int icon; int labelGxt; int appId; bool 
 constexpr GalleryEntry kGallery[] = {
     { "TRADE",       20, 0x44, 0,            false },  // TradeStats (drug market)
     { "LOAD",        19, 0x42, 0,            false },  // LoadSave
-    { "EMAIL",       10, 0x46, kAppEmail,    false },  // cEmailApp (ported in a later step)
+    { "EMAIL",       10, 0x46, kAppEmail,    true  },  // cEmailApp (pdaemail.cpp)
     { "CONTACTS",    15, 0x3e, kAppContacts, true  },
     { "MAP",         11, 0x49, kAppMap,      true  },
     { "CONTROLS",     2, 0xa8, 0,            false },  // ControllerConfig

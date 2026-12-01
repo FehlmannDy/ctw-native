@@ -261,6 +261,49 @@ std::u16string Game::pdaText(uint16_t gid) const {
     return s;
 }
 
+// e_email.gxt (cEmailApp's EmailText "EMAIL") by RAW local index: the From:/Subject: labels (0x94/0x95) and, with
+// the caller subtracting 0x52f, the subject strings. The empty-inbox line is 0x9b.
+std::u16string Game::emailText(uint16_t localIndex) const {
+    if (localIndex >= emailText_.size()) return {};
+    std::u16string s = emailText_[localIndex];
+    while (!s.empty() && s.back() == 0) s.pop_back();
+    return s;
+}
+
+// LoadEmailBodyText (0x76320c): the per-sender body GXT file, read at index bodyId - 0x52f. The file is chosen from
+// the sender id exactly as the binary's switch does; an unmapped sender falls back to EmailText (e_email.gxt).
+std::u16string Game::emailBody(uint16_t sender, uint16_t bodyId) const {
+    const size_t li = bodyId >= 0x52f ? (size_t)(bodyId - 0x52f) : 0;
+    int fi;
+    if (sender >= 0x03 && sender <= 0x1d) fi = 0;          // EmJunk
+    else if (sender >= 0x1e && sender <= 0x38) fi = 1;     // EmJunk2
+    else if (sender == 0x3a3) fi = 2;                      // EMKEN
+    else if (sender == 0x3a4) fi = 3;                      // EMKOR
+    else if (sender == 0x3a5) fi = 4;                      // EMCHAN
+    else if (sender == 0x3a6) fi = 5;                      // EMZHOU
+    else if (sender == 0x3a7) fi = 6;                      // EMHEST
+    else if (sender == 0x3a9) fi = 7;                      // EMMOB
+    else if (sender == 0x3ab) fi = 8;                      // EMBIKE
+    else if (sender == 0x3ed) fi = 9;                      // EMXIN
+    else if (sender >= 0x3f7 && sender <= 0x446) fi = 10;  // EM_DEA (dealer tips)
+    else return emailText((uint16_t)li);                   // default: the EmailText file itself
+    if (fi < 0 || fi >= (int)emailBodies_.size() || li >= emailBodies_[fi].size()) return {};
+    std::u16string s = emailBodies_[fi][li];
+    while (!s.empty() && s.back() == 0) s.pop_back();
+    return s;
+}
+
+// PDAImpl::SendEmail (0x8b11dc) -> SaveGameImpl::AddEmailData (0x8bbe94): append an inbox email. AddEmailData always
+// sets unread (bit0) and bit4 (0x10) at creation; arg6 (important) is bit1. The port owns the array (emails_).
+void Game::sendEmail(uint16_t sender, uint16_t subject, uint16_t body, bool important) {
+    pdaemail::Email e;
+    e.sender = sender;
+    e.subject = subject;
+    e.body = body;
+    e.flags = (uint8_t)(0x01 | 0x10 | (important ? 0x02 : 0));
+    emails_.push_back(e);
+}
+
 // cCamera::DrawWideScreenBars: two 1024 x 133 quads, at y 0 and 643, in OrthoCorrectionBeforeRender's mode 0x20 (the
 // 1024 x 768 space at the screen's width a unit, about the screen's middle; y up)
 void Game::renderWidescreenBars(int W, int H) const {

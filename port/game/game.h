@@ -33,6 +33,7 @@
 #include "watercannon.h"
 #include "weather.h"
 #include "wanted.h"
+#include "pdaemail.h"   // pdaemail::Email (the PDA inbox record) + the hosted EmailApp
 #include "deathscreen.h"
 #include "weapons.h"
 #include "particles.h"
@@ -404,6 +405,9 @@ public:
     std::u16string mainText(int id) const;   // e_main.gxt
     std::u16string pdaCoText(uint16_t id) const;  // e_pda_co.gxt (AppText PDA_CO): PDA Contacts address strings
     std::u16string pdaText(uint16_t gid) const;   // e_pda.gxt (AppText PDAText) by global id: index = gid - 0x52f
+    std::u16string emailText(uint16_t localIndex) const;              // e_email.gxt (EmailText) by local index
+    std::u16string emailBody(uint16_t sender, uint16_t bodyId) const; // per-sender body GXT file, index = bodyId - 0x52f
+    void sendEmail(uint16_t sender, uint16_t subject, uint16_t body, bool important);  // PDAImpl::SendEmail/AddEmailData
     // ScriptPlayer::HasDeathArrestBeenExecuted: wasted or busted until the death watcher is done
     bool deathArrestExecuted() const { return deathTimer_ >= 0; }
     // WorldImpl::CreateDynamicProp for scripts: a prop model (ePropModel = the prop definition) placed by the
@@ -535,6 +539,9 @@ private:
     std::vector<std::u16string> mainText_;   // e_main.gxt
     std::vector<std::u16string> pdaCoText_;  // e_pda_co.gxt: the PDA Contacts address/phone strings (AppText PDA_CO)
     std::vector<std::u16string> pdaText_;    // e_pda.gxt: the PDA text table (AppText PDAText), incl. the help tips
+    std::vector<std::u16string> emailText_;  // e_email.gxt (EmailText): subjects + the From:/Subject: labels
+    std::vector<std::vector<std::u16string>> emailBodies_;  // the EmXxx body files (order = kEmailBodyFiles in cutscene.cpp)
+    std::vector<pdaemail::Email> emails_;    // the PDA inbox (the save-game email array the port owns; sendEmail appends)
     UiText uiText_;                          // e_stats.gxt: the PDA Stats labels (StatsText, id >= 0x52E)
     int32_t deathEye_[3] = {}, restartFallback_[3] = {};
     uint16_t deathYaw_ = 0, deathPitch_ = 0;
