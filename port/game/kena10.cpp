@@ -75,13 +75,24 @@ const int32_t kLing[3]       = {fx(-49.35f), fx(-470.36f), 0};  // DriveToLing W
 const int32_t kApartment[3]  = {fx(315.42f), fx(25.03f), 0};    // GoToApartment WhenEnters area @0x47dfb8, radius 5.0
 
 // The mission's in-engine cutscene sequences (.seq assets carry their camera + dialogue; absent -> scene skipped).
-// The real .seq names (verified present in rom.wad's hash directory). The engine loads these from ROM.WAD by the
-// Jenkins hash of the uppercased name (Wad::hashName) -- they are NOT plaintext in the wad, so a name grep misses
-// them, but they ARE shipped. The meet-Ling scene is Midtro1 (Midtro2 is a short second beat). The cops phase also
-// has CSS_KEN_A10_Takedown0..3 / PaynSpray scenes (shipped), triggered by the global takedown flow (see cleanup note).
-constexpr const char* kSeqIntro  = "CSS_KEN_A10_Intro.seq";    // cIntro::Begin (@0x46f169)
-constexpr const char* kSeqMidtro = "CSS_KEN_A10_Midtro1.seq";  // DoMidtroCutscene: meet Ling
-constexpr const char* kSeqOutro  = "CSS_KEN_A10_Outro.seq";    // cOutro
+// The real .seq names (verified present in rom.wad's hash directory; the engine loads them from ROM.WAD by the
+// Jenkins hash of the uppercased name, so a plaintext grep misses them, but they ARE shipped).
+//   Intro  = cIntro::Begin (CSS_KEN_A10_Intro.seq @0x46f169).
+//   Midtro = DoMidtroCutscene -> cMidtro: the COPS-TUTORIAL cutscene -- a multi-shot scripted scene whose master is
+//     Takedown0.seq (cMidtro::BeginCutscene 0xb16ea0) with Takedown2/Takedown3.seq as later camera shots
+//     (Shot2StartSetup 0xb18918, Shot3StartSetup 0xb1a218). It DEMONSTRATES losing the cops (cMidtro scripts the
+//     takedowns via Vehicle::ForceTakeDown on demo cars, cMidtro::TakenDownCar 0xb1a028) -- it is NOT the player
+//     doing it. The port plays the three camera shots in order; the scripted demo-car takedowns inside cMidtro are
+//     Not ported (that needs the cMidtro state machine), so the shots play without the staged cars.
+//   Outro  = cOutro: the ending (Outro.seq) then the pay'n'spray beat (PaynSpray.seq, cOutro::PlayPaynSpray 0xb1db6c);
+//     the pay'n'spray scene is cosmetic and does NOT change the wanted level. (Midtro1/Midtro2.seq exist in the data
+//     but cMidtro plays the Takedown*.seq set, not them.)
+constexpr const char* kSeqIntro     = "CSS_KEN_A10_Intro.seq";
+constexpr const char* kSeqMidtro0   = "CSS_KEN_A10_Takedown0.seq";   // cMidtro master shot
+constexpr const char* kSeqMidtro2   = "CSS_KEN_A10_Takedown2.seq";   // cMidtro shot 2
+constexpr const char* kSeqMidtro3   = "CSS_KEN_A10_Takedown3.seq";   // cMidtro shot 3
+constexpr const char* kSeqOutro     = "CSS_KEN_A10_Outro.seq";       // cOutro master
+constexpr const char* kSeqPaynSpray = "CSS_KEN_A10_PaynSpray.seq";   // cOutro pay'n'spray beat
 
 // cKEN_A10 .gxt string keys (E_KEN_A10.gxt via loadText; ids >= 0x52F are the mission's own strings; < 0x52F E_MAIN).
 enum {
@@ -175,7 +186,13 @@ private:
         when([this] { return nearPt(kLing, kLingRadius); }, [this] {
             g_->removeBlip(kLingBlip);
             g_->gps.clearScripted(true);
-            playSeq(kSeqMidtro, [this] { loseCops(); });   // StartMidtroCutscene (meet Ling), then the cops tutorial
+            // StartMidtroCutscene -> the cops-tutorial cutscene (cMidtro): its three camera shots in order, then the
+            // interactive lose-the-cops phase. (Each shot self-degrades if its .seq is absent.)
+            playSeq(kSeqMidtro0, [this] {
+                playSeq(kSeqMidtro2, [this] {
+                    playSeq(kSeqMidtro3, [this] { loseCops(); });
+                });
+            });
         });
     }
 
@@ -201,7 +218,8 @@ private:
         g_->addBlip(kApartment, 0xFFE000FFu, kApartmentBlip, 1);
         g_->gps.plot(*g_, kApartment, false);
         when([this] { return nearPt(kApartment, kApartmentRadius); }, [this] {
-            playSeq(kSeqOutro, [this] { passed(); });
+            // cOutro: the ending scene then the pay'n'spray beat, then the mission passes.
+            playSeq(kSeqOutro, [this] { playSeq(kSeqPaynSpray, [this] { passed(); }); });
         });
     }
 
