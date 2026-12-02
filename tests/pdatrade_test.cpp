@@ -26,13 +26,20 @@ namespace Gui { std::function<void(int, int)> PlayHudSfx; }
 using namespace pdatrade;
 
 namespace {
-// A touch at a row's buy (left half) or sell (right half) zone.
-pda::Touch rowTap(int row, bool buy) {
+// A tap at the centre of drug `d`'s cell in the dealer box (buy) or the player box (sell), using the app's public
+// 2x3-grid geometry (the real cBaseTradeApp layout).
+pda::Touch buyTap(int d) {
     pda::Touch t;
-    t.down = true;
-    t.pressed = true;
-    t.x = buy ? TradeApp::kListX + 10.f : TradeApp::kListX + TradeApp::kListW - 10.f;
-    t.y = TradeApp::kRowTop + row * TradeApp::kRowHeight + 10.f;
+    t.down = t.pressed = true;
+    t.x = TradeApp::cellCX(TradeApp::kDealerX, d);
+    t.y = TradeApp::cellCY(d);
+    return t;
+}
+pda::Touch sellTap(int d) {
+    pda::Touch t;
+    t.down = t.pressed = true;
+    t.x = TradeApp::cellCX(TradeApp::kPlayerX, d);
+    t.y = TradeApp::cellCY(d);
     return t;
 }
 }  // namespace
@@ -53,39 +60,39 @@ int main() {
              [&](uint32_t a) { int64_t v = (int64_t)cash - (int64_t)a; cash = v < 0 ? 0 : (int32_t)v; },
              [&](uint32_t a) { int64_t v = (int64_t)cash + (int64_t)a; cash = v > 99999999 ? 99999999 : (int32_t)v; });
 
-    // --- Buying one cheap unit debits 15 and adds one to the stash. ---
-    app.onInput(rowTap(cheap, true));
+    // --- Tapping the cheap drug's DEALER cell buys one unit: debits 15 and adds one to the bag. ---
+    app.onInput(buyTap(cheap));
     assert(cash == 985);
     assert(market.quantityOf(cheap) == 1);
     assert(market.heldTotal() == 1);
 
     // --- Buying one mid unit debits 175. ---
-    app.onInput(rowTap(mid, true));
+    app.onInput(buyTap(mid));
     assert(cash == 985 - 175);
     assert(market.quantityOf(mid) == 1);
     assert(market.heldTotal() == 2);
 
-    // --- Selling the cheap unit credits 15 and empties that slot; the mid unit stays. ---
-    app.onInput(rowTap(cheap, false));
+    // --- Tapping the cheap drug's PLAYER cell sells the held unit: credits 15 and empties that slot. ---
+    app.onInput(sellTap(cheap));
     assert(cash == 985 - 175 + 15);
     assert(market.quantityOf(cheap) == 0);
     assert(market.heldTotal() == 1);
 
-    // --- Selling an empty slot is a no-op (no money moved). ---
+    // --- Selling a drug you hold none of is a no-op (no money moved). ---
     int32_t before = cash;
-    app.onInput(rowTap(cheap, false));
+    app.onInput(sellTap(cheap));
     assert(cash == before);
     assert(market.quantityOf(cheap) == 0);
 
     // --- A buy the wallet can't afford leaves money and inventory unchanged. ---
     cash = 10;  // < 175
     const uint16_t midQ = market.quantityOf(mid);
-    app.onInput(rowTap(mid, true));
+    app.onInput(buyTap(mid));
     assert(cash == 10);
     assert(market.quantityOf(mid) == midQ);
 
-    // --- A release (not a press) does nothing; a touch above the first row is ignored. ---
-    pda::Touch release = rowTap(cheap, true);
+    // --- A release (not a press) does nothing; a touch outside both boxes is ignored. ---
+    pda::Touch release = buyTap(cheap);
     release.pressed = false;
     int32_t c0 = cash;
     app.onInput(release);
@@ -93,8 +100,8 @@ int main() {
 
     pda::Touch above;
     above.pressed = true;
-    above.x = TradeApp::kListX + 10.f;
-    above.y = TradeApp::kRowTop - 50.f;
+    above.x = TradeApp::kDealerX + 10.f;
+    above.y = TradeApp::kBoxY - 50.f;   // above both grids
     app.onInput(above);
     assert(cash == c0);
 

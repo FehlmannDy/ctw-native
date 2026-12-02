@@ -42,10 +42,21 @@ public:
 
     explicit TradeApp(int appId) : pda::PdaApp(appId) {}
 
-    // Row hit-test geometry in the PDA 1024x768 content space (below the title bar and the deal "scene" banner -- the
-    // bin of drugs + the dealer's head -- the renderer draws across the top). Public so tests can aim a Touch at a
-    // known row; the left half of a row buys, the right half sells.
-    static constexpr float kListX = 70.f, kListW = 884.f, kRowTop = 346.f, kRowHeight = 68.f;
+    // Real cBaseTradeApp layout in the 1024x768 trade space, recovered from the binary (cBaseTradeApp 0x74e744 /
+    // cTradeApp::Init 0x7cd624): two cDraggableButtonBox grids, each 2 columns x 3 rows of 180x152 cells. The LEFT box
+    // (origin x=90) = the dealer's offers (buy); the RIGHT box (origin x=655) = the player's held inventory (sell).
+    // Public so the test can aim a Touch at a drug cell; tapping a cell opens the quantity overlay for that drug.
+    static constexpr float kBoxY = 192.f, kCellW = 180.f, kCellH = 152.f;
+    static constexpr float kDealerX = 90.f, kPlayerX = 655.f;
+    static constexpr int kCols = 2, kRows = 3, kBoxCells = kCols * kRows;
+    // Centre of drug-slot d (0..5) within the box whose left edge is boxX.
+    static constexpr float cellCX(float boxX, int d) { return boxX + (d % kCols) * kCellW + kCellW * 0.5f; }
+    static constexpr float cellCY(int d) { return kBoxY + (d / kCols) * kCellH + kCellH * 0.5f; }
+    // The quantity overlay's +/- and confirm/cancel hit rects (1024x768 space; from cTradeQuantity 0x7d2334). {x,y,w,h}.
+    static constexpr float kMinusRect[4] = {278.f, 130.f, 70.f, 60.f};   // sprite idx1 (cTradeQuantity Minus)
+    static constexpr float kPlusRect[4]  = {278.f, 193.f, 70.f, 60.f};   // sprite idx0 (cTradeQuantity Plus)
+    static constexpr float kConfirmRect[4] = {96.f, 430.f, 110.f, 60.f}; // sprite idx34 (Confirm -> Transfer/DoTrade)
+    static constexpr float kCancelRect[4]  = {235.f, 430.f, 110.f, 60.f};// sprite idx35 (Cancel)
 
     // Bind the market (owned by the orchestrator so prices/inventory persist), the name resolver and the wallet.
     void init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn);

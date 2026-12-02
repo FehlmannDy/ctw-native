@@ -26,13 +26,12 @@
 namespace pdatrade {
 
 namespace {
-// Layout in the PDA 1024x768 content space (below the title bar the shell draws at y 10..58). The row hit-test
-// geometry (kX/kW/kRowY/kRowH) is TradeApp's public contract; the column offsets below are local to the renderer.
-constexpr float kX = TradeApp::kListX, kW = TradeApp::kListW, kRowY = TradeApp::kRowTop, kRowH = TradeApp::kRowHeight;
-// Column offsets from kX: a drug-bag thumbnail, then the name, the price and the held/quantity column.
-constexpr float kColThumb = 0.f, kColName = 64.f, kColPrice = 560.f, kColHeld = 760.f;
 constexpr uint32_t kText = 0xE6ECF2FFu, kDim = 0x9AAAB4FFu, kSel = 0x203040FFu,
                    kBuy = 0x6FD08AFFu, kSell = 0xE07A6AFFu, kHdr = 0xB8BEC4FFu;
+// Short geometry aliases to the public contract (the real cBaseTradeApp 2x3 boxes, see pdatrade.h).
+constexpr float kBoxY = TradeApp::kBoxY, kCellW = TradeApp::kCellW, kCellH = TradeApp::kCellH;
+constexpr float kDealerX = TradeApp::kDealerX, kPlayerX = TradeApp::kPlayerX;
+constexpr int kCols = TradeApp::kCols, kRows = TradeApp::kRows;
 
 // The real trade art, by game.pak resource id (see pdatrade.h). Assets_Texture decodes these 0xBEEF PNG pages to GL
 // textures. The container bag + dealer portrait + skyline are RenderBg textures (RenderBags at 0x7518a0 blits 512x1024
@@ -100,25 +99,36 @@ inline void drawTex(int, const float*, float, float, float, float, float = 1.f) 
 inline void drawTexFit(int, const float*, float, float, float, float, float = 1.f) {}
 #endif
 
-// The deal "scene" both modes draw across the top: the open bin of drugs on the left, the dealer's head on the right,
-// and the wallet + bag total between them. heldStr is the mode-specific held/cap (or offer) line.
-void drawScene(long money, const std::u16string& heldStr) {
-    // The city skyline backdrop behind everything, dimmed by a scrim so the list text stays legible.
+constexpr float kBoxBg[4] = {0.f, 0.f, 359.f, 455.f};   // SS_Trade id36: the cDraggableButtonBox frame texture
+
+// The deal backdrop behind the two boxes: the city skyline (dimmed by a scrim) with the dealer's head up top, like the
+// original RenderBg layers. The two trade boxes (dealer offers / player inventory) draw over this.
+void drawBackdrop(long money, const std::u16string& bagStr) {
     drawTex(kTexCity, kCityRect, 0.f, 58.f, 1024.f, 710.f);
-    Hud_Rect(0.f, 58.f, 1024.f, 710.f, 0x0A0E12C8u);
-    drawTexFit(kTexBag, kBagRect, 22.f, 60.f, 280.f, 300.f);     // "a gauche le sac ouvert" (the open player bag)
-    drawTexFit(kTexFace, kFaceRect, 742.f, 56.f, 252.f, 262.f);  // "la tete du dealer" over the skyline
-    Hud_Text16(352.f, 120.f, 1.7f, kText, u"$" + u16num(money));
-    Hud_Text16(352.f, 176.f, 1.1f, kDim, heldStr);
+    Hud_Rect(0.f, 58.f, 1024.f, 710.f, 0x0C1016D2u);
+    drawTexFit(kTexFace, kFaceRect, 430.f, 60.f, 168.f, 120.f);   // the dealer's head, centred up top
+    Hud_Text16(kDealerX, 96.f, 1.5f, kText, u"$" + u16num(money));
+    Hud_Text16(kPlayerX, 110.f, 1.0f, kDim, bagStr);
+    Hud_Text16(kDealerX, 152.f, 1.05f, kHdr, u"DEALER");         // left box = buy from the dealer
+    Hud_Text16(kPlayerX, 152.f, 1.05f, kHdr, u"YOU");            // right box = sell from your bag
 }
 
-// A small profit/loss triangle (cTradeApp::SetProfitLoss's +0xb0 "up" / +0xa0 "down" sprite): apex-up for a profit,
-// apex-down for a loss. Drawn from 6 stacked bars so it needs no font glyph.
-void marker(float x, float y, bool up, uint32_t col) {
-    for (int r = 0; r < 6; ++r) {
-        const float w = (up ? (float)(r + 1) : (float)(6 - r)) * 2.f;
-        Hud_Rect(x + 6.f - w * 0.5f, y + r * 2.f, w, 2.f, col);
-    }
+// Draw drug-slot `slot` (0..5) inside the 2x3 box whose left edge is boxX: the drug's own icon (0xafe) centred in the
+// cell, a top line (price) and a bottom line (stock/held). alpha dims an empty/unavailable cell.
+void drawCell(int drugIdx, float boxX, int slot, const std::u16string& top, const std::u16string& bot,
+              uint32_t topCol, uint32_t botCol, float alpha) {
+    const float cx = boxX + (slot % kCols) * kCellW, cy = kBoxY + (slot / kCols) * kCellH;
+    if (drugIdx >= 0 && drugIdx < 6)
+        drawTexFit(kTexDrugs, kDrugIcon[drugIdx], cx + 24.f, cy + 12.f, kCellW - 48.f, kCellH - 62.f, alpha);
+    if (!top.empty()) Hud_Text16(cx + 14.f, cy + kCellH - 48.f, 0.95f, topCol, top);
+    if (!bot.empty()) Hud_Text16(cx + 14.f, cy + kCellH - 26.f, 0.8f, botCol, bot);
+}
+
+// Map a touch to a (box, cell): returns the 0..5 slot in the box at boxX, or -1 if the touch misses that box.
+int cellAt(float boxX, float tx, float ty) {
+    if (tx < boxX || tx >= boxX + kCols * kCellW || ty < kBoxY || ty >= kBoxY + kRows * kCellH) return -1;
+    const int col = (int)((tx - boxX) / kCellW), row = (int)((ty - kBoxY) / kCellH);
+    return row * kCols + col;
 }
 }  // namespace
 
@@ -133,33 +143,26 @@ void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn
 
 void TradeApp::onInput(const pda::Touch& t) {
     if (!t.pressed || !market_) return;
-    // Dealer-offer mode (a mission opened the trade with cTradeManager::AddTrade offers): the screen is the dealer's
-    // BUY list, one row per offer, buy-only -- the whole row buys one unit (cTradeManager::DoTrade type-1).
     const auto& offers = market_->tradeOffers();
-    if (!offers.empty()) {
-        if (t.x < kX || t.x > kX + kW) return;
-        const int row = (int)((t.y - kRowY) / kRowH);
-        if (row < 0 || row >= (int)offers.size()) return;
-        sel_ = row;
-        if (market_->buyOffer(wallet_, offers[row].idx)) sfx(0x145);   // bought one from the offer
-        else sfx(0x24d);                                               // refused (offer empty / no money / cap)
-        return;
-    }
-    const int n = market_->commodityCount();
-    if (n <= 0) return;
-    if (t.x < kX || t.x > kX + kW) return;
-    const int row = (int)((t.y - kRowY) / kRowH);
-    if (row < 0 || row >= n) return;
-    sel_ = row;
-    const ctw::Commodity& c = market_->commodity(row);
-    const int price = c.standardPrice;
-    const bool buy = t.x < kX + kW * 0.5f;   // left half buys, right half sells
-    if (buy) {
-        if (market_->buy(wallet_, row, 1, price)) sfx(0x145);   // bought (PDA open/confirm cue)
-        else sfx(0x24d);                                        // refused (no money / cap)
-    } else {
-        if (market_->sell(wallet_, row, 1, price) > 0) sfx(0x145);
-        else sfx(0x24d);
+    const int dealerCell = cellAt(kDealerX, t.x, t.y);
+    const int playerCell = cellAt(kPlayerX, t.x, t.y);
+    if (dealerCell >= 0) {            // the dealer box: BUY one unit of that offer / commodity
+        sel_ = dealerCell;
+        if (!offers.empty()) {
+            if (dealerCell < (int)offers.size()) {
+                if (market_->buyOffer(wallet_, offers[dealerCell].idx)) sfx(0x145);   // bought from the offer
+                else sfx(0x24d);                                                      // refused
+            }
+        } else if (dealerCell < market_->commodityCount()) {
+            const ctw::Commodity& c = market_->commodity(dealerCell);
+            if (market_->buy(wallet_, dealerCell, 1, c.standardPrice)) sfx(0x145);    // bought one
+            else sfx(0x24d);                                                          // refused (no money / cap)
+        }
+    } else if (playerCell >= 0 && offers.empty() && playerCell < market_->commodityCount()) {
+        sel_ = kBoxCells + playerCell;   // the player box: SELL one unit you hold
+        const ctw::Commodity& c = market_->commodity(playerCell);
+        if (market_->sell(wallet_, playerCell, 1, c.standardPrice) > 0) sfx(0x145);
+        else sfx(0x24d);                                                              // nothing held
     }
 }
 
@@ -169,66 +172,33 @@ void TradeApp::onRender(int width, int height) const {
     if (!market_) return;
 
     const long money = wallet_.m ? wallet_.m() : 0;
-
-    // Dealer-offer mode: render the dealer's BUY list (name, offer price, quantity still on offer). A mission sets
-    // these via DrugMarket::addTrade; tapping a row buys one unit until the offer runs out (the mission's gate).
     const auto& offers = market_->tradeOffers();
-    if (!offers.empty()) {
-        drawScene(money, u16num((long)offers.size()) + u" on offer");   // the bin of drugs + the dealer's head
-        Hud_Text16(kX + kColName, 318.f, 1.05f, kHdr, u"DRUG");
-        Hud_Text16(kX + kColPrice, 318.f, 1.05f, kHdr, u"PRICE");
-        Hud_Text16(kX + kColHeld, 318.f, 1.05f, kHdr, u"BUY");
-        Hud_Rect(kX, 340.f, kW, 2.f, kHdr);
-        for (int i = 0; i < (int)offers.size(); ++i) {
-            const ctw::TradeOffer& o = offers[i];
-            const ctw::Commodity& c = market_->commodity(o.idx);
-            const float y = kRowY + i * kRowH;
-            if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
-            const uint32_t rowCol = o.quantity > 0 ? kText : kDim;   // dim a sold-out offer
-            if (o.idx >= 0 && o.idx < 6)
-                drawTexFit(kTexDrugs, kDrugIcon[o.idx], kX + kColThumb, y + 4.f, 52.f, 52.f,
-                           o.quantity > 0 ? 1.f : 0.45f);   // the drug's real icon (dimmed when sold out)
-            const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
-            Hud_Text16(kX + kColName, y + 8.f, 1.2f, rowCol, name);   // neutral: the icon carries the drug identity
-            Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, rowCol, u"$" + u16num(o.price));
-            Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, rowCol, u16num(o.quantity) + u" left");
-            if (o.quantity > 0) Hud_Text16(kX + kColName, y + 38.f, 0.85f, kBuy, u"< BUY");
-        }
-        return;
+    const bool offerMode = !offers.empty();
+
+    drawBackdrop(money, u16num(market_->heldTotal()) + u" / " +
+                        u16num(ctw::DrugMarket::kInventoryUnitCap) + u" bag");
+    // The two cDraggableButtonBox frames (SS_Trade id36): dealer offers on the left, your inventory on the right.
+    drawTex(kTexDrugs, kBoxBg, kDealerX, kBoxY, kCols * kCellW, kRows * kCellH);
+    drawTex(kTexDrugs, kBoxBg, kPlayerX, kBoxY, kCols * kCellW, kRows * kCellH);
+
+    // LEFT box = the dealer's offers (buy). Free-market mode: all 6 commodities at the market price. Dealer-offer mode
+    // (a mission's DrugMarket::addTrade): one cell per offer with its remaining stock, dimmed when sold out.
+    const int nBuy = offerMode ? (int)offers.size() : market_->commodityCount();
+    for (int i = 0; i < nBuy && i < kBoxCells; ++i) {
+        const int idx = offerMode ? offers[i].idx : i;
+        const int price = offerMode ? offers[i].price : market_->commodity(idx).standardPrice;
+        const bool avail = !offerMode || offers[i].quantity > 0;
+        const std::u16string bot = offerMode ? (u16num(offers[i].quantity) + u" left") : std::u16string();
+        drawCell(idx, kDealerX, i, u"$" + u16num(price), bot, avail ? kBuy : kDim, kDim, avail ? 1.f : 0.4f);
     }
-
-    // The deal scene (bin of drugs + dealer head) and the wallet / bag total against the inventory cap.
-    drawScene(money, u16num(market_->heldTotal()) + u" / " + u16num(ctw::DrugMarket::kInventoryUnitCap) + u" bag");
-
-    // Column headings + separator.
-    Hud_Text16(kX + kColName, 318.f, 1.05f, kHdr, u"DRUG");
-    Hud_Text16(kX + kColPrice, 318.f, 1.05f, kHdr, u"PRICE");
-    Hud_Text16(kX + kColHeld, 318.f, 1.05f, kHdr, u"HELD");
-    Hud_Rect(kX, 340.f, kW, 2.f, kHdr);
-
-    const int n = market_->commodityCount();
-    for (int i = 0; i < n; ++i) {
-        const ctw::Commodity& c = market_->commodity(i);
-        const float y = kRowY + i * kRowH;
-        if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
-        if (i < 6)
-            drawTexFit(kTexDrugs, kDrugIcon[i], kX + kColThumb, y + 4.f, 52.f, 52.f);   // the drug's real icon (0xafe)
-        const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
-        Hud_Text16(kX + kColName, y + 8.f, 1.2f, kText, name);   // neutral: the icon carries the drug identity
-        // Profit/loss marker + price tint for a held commodity: compare the current sell price against the average
-        // price paid (cTradeApp::SetProfitLoss: cOffer+0 vs ccTradeInventory slot +0xa). Above cost = profit (green,
-        // up), below = loss (red, down), equal or not held = neutral.
-        uint32_t priceCol = kText;
-        if (market_->quantityOf(i) > 0) {
-            const int avg = market_->averagePaid(i);
-            if (c.standardPrice > avg)      { priceCol = kBuy;  marker(kX + kColPrice - 30.f, y + 10.f, true,  kBuy); }
-            else if (c.standardPrice < avg) { priceCol = kSell; marker(kX + kColPrice - 30.f, y + 10.f, false, kSell); }
-        }
-        Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, priceCol, u"$" + u16num(c.standardPrice));
-        Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, kText, u16num(market_->quantityOf(i)));
-        // The two tap zones, tinted so the buy/sell split is visible.
-        Hud_Text16(kX + kColName, y + 38.f, 0.85f, kBuy, u"< BUY");
-        Hud_Text16(kX + kColHeld - 30.f, y + 38.f, 0.85f, kSell, u"SELL >");
+    // RIGHT box = your inventory (sell). One cell per commodity, showing the quantity held (dim when you hold none);
+    // the sell price shows under a drug you actually have.
+    const int nOwn = market_->commodityCount();
+    for (int i = 0; i < nOwn && i < kBoxCells; ++i) {
+        const int held = market_->quantityOf(i);
+        const int price = market_->commodity(i).standardPrice;
+        drawCell(i, kPlayerX, i, u"x" + u16num(held), held > 0 ? (u"$" + u16num(price)) : std::u16string(),
+                 held > 0 ? kText : kDim, kSell, held > 0 ? 1.f : 0.4f);
     }
 }
 
