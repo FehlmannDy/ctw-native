@@ -330,6 +330,7 @@ void DevMenu::build(Game& g) {
         rows_.push_back(std::move(note));
 
         action("Safe-cracking (play - drag the dial, Esc to close)", [this, &g] { open_ = false; g.startSafeCrack(); });
+        action("Bomb disposal (play - turn screws, cut a wire, Esc to close)", [this, &g] { open_ = false; g.startBombDisposal(); });
 
         action("Bomb disposal: cut the correct wire", [this] {
             BombDisposal bd;

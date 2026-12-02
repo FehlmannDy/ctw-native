@@ -1790,6 +1790,10 @@ void Game::tick() {
         drugVanSlash.process();
         if (drugVanSlash.game().isFinished()) { drugVanSlash.stop(); restoreCam(); }
     }
+    if (bombDisposal.active()) {
+        bombDisposal.process();
+        if (bombDisposal.game().isFinished()) { bombDisposal.stop(); restoreCam(); }
+    }
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
@@ -2378,6 +2382,18 @@ void Game::render(int W, int H) {
             mgPrevDown_ = down;
         }
     }
+    if (bombDisposal.active()) {   // dev-menu visual bomb-disposal: drag to turn each screw, then click the right wire
+        bombDisposal.render(W, H);
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        if (!pauseOpen) {
+            const bool down = Host_MouseDown(0) != 0;
+            if (down && !mgPrevDown_) bombDisposal.onMouseDown(mx, my, W, H);
+            else if (down) bombDisposal.onMouseMove(mx, my, W, H);
+            else if (mgPrevDown_) bombDisposal.onMouseUp(mx, my, W, H);
+            mgPrevDown_ = down;
+        }
+    }
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);
@@ -2710,6 +2726,7 @@ bool Game::key(int k) {
     }
     if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
     if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }
+    if (bombDisposal.active()) { if (k == SDL_SCANCODE_ESCAPE) { bombDisposal.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) { setPause(true); return true; }
     if (radio.key(k, *this)) return true;
     if (WeaponHud_Key(*this, k)) return true;
@@ -2843,6 +2860,14 @@ void Game::startDrugVanSlash() {   // dev-menu Minigames+: start the visual drug
     if (!drugVanSlash.backgroundsLoaded()) drugVanSlash.load(dataDir);
     drugVanSlash.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
     drugVanSlash.start(drugvanslash::VanKind::Drugs, 0, 1);
+    mgPrevDown_ = false;
+    startMinigameCam(0xA000);
+}
+
+void Game::startBombDisposal() {   // dev-menu Minigames+: start the visual bomb-disposal over the world
+    if (!bombDisposal.loaded()) bombDisposal.load(dataDir);
+    bombDisposal.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
+    bombDisposal.start([] { return std::rand() % BombDisposal::kWireCount; });   // correct wire = Rand32NonCritical(3)
     mgPrevDown_ = false;
     startMinigameCam(0xA000);
 }
