@@ -378,9 +378,13 @@ void DevMenu::build(Game& g) {
                [this, &g] { open_ = false; g.startCrane(); });
 
         action("Drug van slash (play - swipe to cut, Esc to close)", [this, &g] { open_ = false; g.startDrugVanSlash(); });
-        action("Scratch card - $4 (play - drag to scratch, Esc to close)", [this, &g] { open_ = false; g.startScratchCards(0); });
-        action("Scratch card - $10 top-prize (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(1); });
-        action("Scratch card - $15 jackpot (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(4); });
+        // The five eScratchCardType cards (level -> ticket art): 0 Burger Shot, 1 Liberty City Lotto, 2 Wigwam Burger,
+        // 3 Ammu-Nation, 4 I'm Rich. Drag to scratch, Esc to close.
+        action("Scratch card - Burger Shot $4 (play - drag to scratch, Esc to close)", [this, &g] { open_ = false; g.startScratchCards(0); });
+        action("Scratch card - Liberty City Lotto $10 (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(1); });
+        action("Scratch card - Wigwam Burger $4 (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(2); });
+        action("Scratch card - Ammu-Nation $5 (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(3); });
+        action("Scratch card - I'm Rich $15 jackpot (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(4); });
 
         // Tattoo parlour: the gesture-tracing minigame (cTattooingApp / cTattoo). PLAY traces one design with the
         // mouse -- a flawless design credits the parlour reward (startTattooTracing -> applyTattooParlourResult).
