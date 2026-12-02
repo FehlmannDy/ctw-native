@@ -250,8 +250,12 @@ private:
         midtroDriving_[i] = false;
         midtroDriver_[i].clear();
         g_->scriptCarControls.erase(c->uid);
-        g_->setStop(*c, true);                        // Vehicle::SetStop
-        c->vel[0] = c->vel[1] = c->vel[2] = 0;        // SetSpeed(0)
+        // cMidtro::TakenDownCar issues Vehicle::SetStop(FALSE) -- a cDirectVehicleControl brake ORDER, not a dead stop
+        // -- plus SetSpeed(0) (a target speed stored at +0x955, not an instant velocity zero). So the car BRAKES to a
+        // halt. Using setStop(now=true)/zeroing the velocity froze it in place (the "invisible wall"); setStop(now=false)
+        // lets it decelerate naturally. The driver is ejected below, but the brake order is a direct control and keeps
+        // working without one.
+        g_->setStop(*c, false);
         // ForceTakeDown -> cVehicle::SetTakenDown(true) (0x8e30b0): the on-screen "wreck" of a taken-down car -- all
         // five flaps (doors/hood/boot) pop open, 0-5 random debris pieces spawn, the siren cuts out and the takedown
         // impact sound (AddSoundEvent 0x18/0x7F/0xBB8) plays. This is the same presentation as ramming a cop car; the

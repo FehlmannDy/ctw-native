@@ -122,6 +122,11 @@ public:
     uint16_t quantityOf(int idx) const;
     uint16_t heldTotal() const { return heldTotal_; }
 
+    // The player's average purchase price per held unit (cost basis / quantity), as cTradeApp::SetProfitLoss reads
+    // from ccTradeInventory slot +0xa. 0 when nothing is held. The trade screen compares this against the current
+    // sell price to mark a commodity as a profit or a loss to sell.
+    int averagePaid(int idx) const;
+
     // cStockMarket::FinishedDeal buy-in ("bust") odds (0x009239b0): given the
     // total standard value of the drugs sold in a deal, the inclusive upper bound
     // N for RandomInt(0,N); the bust fires when the roll is 0. Higher value drugs

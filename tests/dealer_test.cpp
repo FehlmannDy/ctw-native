@@ -111,6 +111,18 @@ void testSellCreditsMoneyAndReducesInventory() {
     check(m.heldTotal() == 2, "held total 2");
     // Cost basis reduced in proportion: 250 * 3/5 = 150 removed, 100 remains.
     check(DrugMarketTestAccess::totalPaid(m, idx) == 100, "cost basis prorated to 100");
+    // Average paid per held unit = totalPaid / quantity (the profit/loss compare basis). 100 / 2 = 50.
+    check(m.averagePaid(idx) == 50, "average paid 50 per unit after partial sell");
+}
+
+void testAveragePaidTracksCostBasis() {
+    DrugMarket m;
+    int idx = m.addCommodity(0x448, DrugTier::Cheap, 50);
+    check(m.averagePaid(idx) == 0, "average paid 0 when nothing held");
+    FakeWallet w(1000000);
+    m.buy(w, idx, 2, 40);                 // 2 @ 40
+    m.buy(w, idx, 2, 60);                 // 2 @ 60 -> total 200 paid for 4 units
+    check(m.averagePaid(idx) == 50, "weighted average paid (80+120)/4 = 50");
 }
 
 void testSellClampsToHeld() {
@@ -218,6 +230,7 @@ int main() {
     testBuyRejectedWhenBroke();
     testStashCapEnforced();
     testSellCreditsMoneyAndReducesInventory();
+    testAveragePaidTracksCostBasis();
     testSellClampsToHeld();
     testPriceFluctuationWithinBand();
     testResetStandardPrices();

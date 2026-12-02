@@ -26,6 +26,15 @@ constexpr uint32_t kText = 0xE6ECF2FFu, kDim = 0x9AAAB4FFu, kSel = 0x203040FFu,
 
 void sfx(int id, int vol = 0x7F) { if (Gui::PlayHudSfx) Gui::PlayHudSfx(id, vol); }
 
+// A small profit/loss triangle (cTradeApp::SetProfitLoss's +0xb0 "up" / +0xa0 "down" sprite): apex-up for a profit,
+// apex-down for a loss. Drawn from 6 stacked bars so it needs no font glyph.
+void marker(float x, float y, bool up, uint32_t col) {
+    for (int r = 0; r < 6; ++r) {
+        const float w = (up ? (float)(r + 1) : (float)(6 - r)) * 2.f;
+        Hud_Rect(x + 6.f - w * 0.5f, y + r * 2.f, w, 2.f, col);
+    }
+}
+
 std::u16string u16num(long v) {
     std::string s = std::to_string(v);
     return std::u16string(s.begin(), s.end());
@@ -85,7 +94,16 @@ void TradeApp::onRender(int width, int height) const {
         if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
         const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
         Hud_Text16(kX + kColName, y + 8.f, 1.2f, kText, name);
-        Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, kText, u"$" + u16num(c.standardPrice));
+        // Profit/loss marker + price tint for a held commodity: compare the current sell price against the average
+        // price paid (cTradeApp::SetProfitLoss: cOffer+0 vs ccTradeInventory slot +0xa). Above cost = profit (green,
+        // up), below = loss (red, down), equal or not held = neutral.
+        uint32_t priceCol = kText;
+        if (market_->quantityOf(i) > 0) {
+            const int avg = market_->averagePaid(i);
+            if (c.standardPrice > avg)      { priceCol = kBuy;  marker(kX + kColPrice - 30.f, y + 10.f, true,  kBuy); }
+            else if (c.standardPrice < avg) { priceCol = kSell; marker(kX + kColPrice - 30.f, y + 10.f, false, kSell); }
+        }
+        Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, priceCol, u"$" + u16num(c.standardPrice));
         Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, kText, u16num(market_->quantityOf(i)));
         // The two tap zones, tinted so the buy/sell split is visible.
         Hud_Text16(kX + kColName, y + 36.f, 0.85f, kBuy, u"< BUY");

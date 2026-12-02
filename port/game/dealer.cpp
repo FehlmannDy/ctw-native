@@ -116,6 +116,14 @@ uint16_t DrugMarket::quantityOf(int idx) const {
     return inventory_[idx].quantity;
 }
 
+// ccTradeInventory slot +0xa (the running weighted-average cost basis): totalPaid / quantity, truncated.
+int DrugMarket::averagePaid(int idx) const {
+    if (idx < 0 || idx >= kMaxCommodities)
+        return 0;
+    const uint16_t q = inventory_[idx].quantity;
+    return q ? (int)(inventory_[idx].totalPaid / q) : 0;
+}
+
 // cStockMarket::FinishedDeal buy-in odds (0x009239b0).
 int DrugMarket::bustUpperBound(int dealValue) {
     if (dealValue < 1)
