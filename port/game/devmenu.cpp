@@ -382,9 +382,12 @@ void DevMenu::build(Game& g) {
         action("Scratch card - $10 top-prize (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(1); });
         action("Scratch card - $15 jackpot (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(4); });
 
-        // Tattoo parlour: the gesture-tracing minigame is not ported (its GL/stylus half is reported in
-        // tattooparlour.h); these feed a chosen pass count into cTattooParlour's end-of-minigame reward and report
-        // the cash, medal and best-score effects it applies to live game state.
+        // Tattoo parlour: the gesture-tracing minigame (cTattooingApp / cTattoo). PLAY traces one design with the
+        // mouse -- a flawless design credits the parlour reward (startTattooTracing -> applyTattooParlourResult).
+        action("Tattoo parlour (play - trace the dotted gesture with the mouse, Esc to finish)",
+               [this, &g] { open_ = false; g.startTattooTracing(0); });
+        // The threshold shortcuts below feed a chosen pass count straight into cTattooParlour's reward (a single
+        // design cannot reach the medal tiers), to exercise the medal/best-score effects on live game state.
         auto tattoo = [this, &g](int passes) {
             const int32_t before = g.money;
             const tattooparlour::Reward r = g.applyTattooParlourResult(passes);

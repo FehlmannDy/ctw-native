@@ -60,6 +60,8 @@
 #include "emptythebootview.h"
 #include "craneview.h"
 #include "tattooparlour.h"
+#include "tattooingapp.h"
+#include "tattoogesturedata.h"
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
@@ -390,14 +392,21 @@ public:
     scratchcards::SaveState scratchSave_;   // the pity/stats/safehouse state SetupCard reads and writes
     EmptyTheBootView emptyBoot;
     CraneView crane;
+    // The stylus tattoo-tracing minigame (tattooingapp.h): one design's gesture walk, driven by the mouse, whose
+    // flawless-design count feeds applyTattooParlourResult. The templates come from rom.wad "gestures.tpl" (loaded once).
+    tattoo::TattooingApp tattooApp;
+    tattoogesturedata::GestureTemplates tattooTemplates_;
+    bool tattooTemplatesLoaded_ = false;
+    bool tattooOn_ = false;
     void startSafeCrack();
     void startDrugVanSlash();
     void startBombDisposal();
     void startScratchCards(int level);
     void startEmptyBoot();
     void startCrane();
+    void startTattooTracing(int design);   // dev-menu: play one tattoo design with the mouse (Esc to finish)
     // cTattooParlour end-of-minigame reward (tattooparlour.h): turn the gesture minigame's pass count into the cash
-    // reward + medal + best score. The gesture minigame that produces `passes` is not ported; this is its downstream.
+    // reward + medal + best score. Now driven by startTattooTracing's real pass count (also by the dev threshold shortcuts).
     tattooparlour::Reward applyTattooParlourResult(int passes);
     bool safeCrackOn_ = false;    // the safe-cracking view is active (its logic exposes no active() flag of its own)
     bool mgPrevDown_ = false;     // the previous mouse-button state, to turn the mouse into down/move/up for a view
