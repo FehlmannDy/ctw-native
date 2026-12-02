@@ -767,6 +767,15 @@ void Pda::openHome() {
     pdaSfx(0x145);   // the PDA open sound (cAudioManager::PlayHudSfx 0x145)
 }
 
+// cPda::LoadApp used by a non-gallery caller (e.g. cTradeManager::StartTrading's LoadApp(0x37)): open straight into
+// an app, with no HOME gallery in between.
+void Pda::openAppDirect(int appId, ResetOption reset) {
+    homeOpen_ = false;
+    gallerySel_ = 0;
+    pdaSfx(0x145);
+    loadApp(appId, reset);
+}
+
 int Pda::gallerySelectedApp() const {
     int i = gallerySel_;
     if (i < 0 || i >= kGalleryCount) i = 0;

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+//
+// Gui::cTradeApp hosted in the PDA shell. See pdatrade.h for the per-routine evidence and the deviation from the
+// original drag-and-drop bag/bar UI. This drives the port's ctw::DrugMarket (dealer.h = the port of
+// cTradeManager::DoTrade / cStockMarket) as a tap list: one row per commodity (the 6 drugs the market was populated
+// with in Game::init), each showing the GXT name, current market price and quantity held. Tapping the left of a row
+// buys one unit (DrugMarket::buy -> TakeMoney + AddCommodity); tapping the right sells one (DrugMarket::sell ->
+// GiveMoney). Money moves through the bound wallet (Game::money / giveMoney / takeMoney). The header shows the
+// wallet and the held-unit total against the inventory cap.
+#include "pdatrade.h"
+#include "hud.h"
+#include "guiwnd.h"   // Gui::PlayHudSfx
+#include <string>
+
+namespace pdatrade {
+
+namespace {
+// Layout in the PDA 1024x768 content space (below the title bar the shell draws at y 10..58). The row hit-test
+// geometry (kX/kW/kRowY/kRowH) is TradeApp's public contract; the column offsets below are local to the renderer.
+constexpr float kX = TradeApp::kListX, kW = TradeApp::kListW, kRowY = TradeApp::kRowTop, kRowH = TradeApp::kRowHeight;
+constexpr float kColName = 0.f, kColPrice = 540.f, kColHeld = 760.f;   // column offsets from kX
+constexpr uint32_t kText = 0xE6ECF2FFu, kDim = 0x9AAAB4FFu, kSel = 0x203040FFu,
+                   kBuy = 0x6FD08AFFu, kSell = 0xE07A6AFFu, kHdr = 0xB8BEC4FFu;
+
+void sfx(int id, int vol = 0x7F) { if (Gui::PlayHudSfx) Gui::PlayHudSfx(id, vol); }
+
+std::u16string u16num(long v) {
+    std::string s = std::to_string(v);
+    return std::u16string(s.begin(), s.end());
+}
+}  // namespace
+
+void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn) {
+    market_ = market;
+    name_ = std::move(name);
+    wallet_.m = std::move(money);
+    wallet_.sp = std::move(spend);
+    wallet_.ea = std::move(earn);
+    sel_ = 0;
+}
+
+void TradeApp::onInput(const pda::Touch& t) {
+    if (!t.pressed || !market_) return;
+    const int n = market_->commodityCount();
+    if (n <= 0) return;
+    if (t.x < kX || t.x > kX + kW) return;
+    const int row = (int)((t.y - kRowY) / kRowH);
+    if (row < 0 || row >= n) return;
+    sel_ = row;
+    const ctw::Commodity& c = market_->commodity(row);
+    const int price = c.standardPrice;
+    const bool buy = t.x < kX + kW * 0.5f;   // left half buys, right half sells
+    if (buy) {
+        if (market_->buy(wallet_, row, 1, price)) sfx(0x145);   // bought (PDA open/confirm cue)
+        else sfx(0x24d);                                        // refused (no money / cap)
+    } else {
+        if (market_->sell(wallet_, row, 1, price) > 0) sfx(0x145);
+        else sfx(0x24d);
+    }
+}
+
+void TradeApp::onRender(int width, int height) const {
+    (void)width;
+    (void)height;
+    if (!market_) return;
+
+    // Header: wallet + held-unit total against the inventory cap.
+    const long money = wallet_.m ? wallet_.m() : 0;
+    Hud_Text16(kX, 74.f, 1.4f, kText, u"$" + u16num(money));
+    Hud_Text16(kX + kColHeld - 120.f, 74.f, 1.2f, kDim,
+               u16num(market_->heldTotal()) + u" / " + u16num(ctw::DrugMarket::kInventoryUnitCap));
+
+    // Column headings + separator.
+    Hud_Text16(kX + kColName, 118.f, 1.05f, kHdr, u"DRUG");
+    Hud_Text16(kX + kColPrice, 118.f, 1.05f, kHdr, u"PRICE");
+    Hud_Text16(kX + kColHeld, 118.f, 1.05f, kHdr, u"HELD");
+    Hud_Rect(kX, 142.f, kW, 2.f, kHdr);
+
+    const int n = market_->commodityCount();
+    for (int i = 0; i < n; ++i) {
+        const ctw::Commodity& c = market_->commodity(i);
+        const float y = kRowY + i * kRowH;
+        if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
+        const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
+        Hud_Text16(kX + kColName, y + 8.f, 1.2f, kText, name);
+        Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, kText, u"$" + u16num(c.standardPrice));
+        Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, kText, u16num(market_->quantityOf(i)));
+        // The two tap zones, tinted so the buy/sell split is visible.
+        Hud_Text16(kX + kColName, y + 36.f, 0.85f, kBuy, u"< BUY");
+        Hud_Text16(kX + kColHeld - 30.f, y + 36.f, 0.85f, kSell, u"SELL >");
+    }
+}
+
+}  // namespace pdatrade

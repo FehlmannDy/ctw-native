@@ -117,6 +117,13 @@ void DevMenu::build(Game& g) {
             g.sendEmail(0x3a7, 0x549, 0x534, true);   // cHES_A04::SendEmail (EMHEST)
             status_ = "Queued 3 test emails.";
         });
+        action("Open drug trade (dev: no dealer, standard prices)", [this, &g] {
+            // Dev tool: open cTradeApp (0x37) straight, standing in for the unported street-dealer trigger
+            // (cAmbDealer::DoTrade -> StartTrading -> LoadApp(0x37)). The market shows the full 6 commodities at
+            // their standard prices (no per-dealer stock subset yet). Buy = left of a row, sell = right.
+            g.openPda((int)pda::kAppTrade);
+            status_ = "Opened the drug-trade screen.";
+        });
         break;
     }
     case 2: {   // Cutscenes

@@ -34,6 +34,7 @@
 #include "weather.h"
 #include "wanted.h"
 #include "pdaemail.h"   // pdaemail::Email (the PDA inbox record) + the hosted EmailApp
+#include "dealer.h"     // ctw::DrugMarket: the port of cStockMarket / cTradeManager::DoTrade, driven by the trade app
 #include "deathscreen.h"
 #include "weapons.h"
 #include "particles.h"
@@ -92,7 +93,7 @@ public:
     PdaStatsApp pdaStats;                    // the Stats app hosted in the PDA
     bool pdaOpen_ = false;
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
-    void openPda();                          // open the PDA on the Stats app (toggled with P)
+    void openPda(int initialApp = 0);        // open the PDA: home gallery by default, or straight into a non-gallery app (pda::kAppTrade)
     void closePda();
     bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
     void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts
@@ -408,6 +409,7 @@ public:
     std::u16string emailText(uint16_t localIndex) const;              // e_email.gxt (EmailText) by local index
     std::u16string emailBody(uint16_t sender, uint16_t bodyId) const; // per-sender body GXT file, index = bodyId - 0x52f
     void sendEmail(uint16_t sender, uint16_t subject, uint16_t body, bool important);  // PDAImpl::SendEmail/AddEmailData
+    ctw::DrugMarket& drugMarket() { return drugMarket_; }   // the drug economy, for the PDA trade app / dealers / tests
     // ScriptPlayer::HasDeathArrestBeenExecuted: wasted or busted until the death watcher is done
     bool deathArrestExecuted() const { return deathTimer_ >= 0; }
     // WorldImpl::CreateDynamicProp for scripts: a prop model (ePropModel = the prop definition) placed by the
@@ -542,6 +544,7 @@ private:
     std::vector<std::u16string> emailText_;  // e_email.gxt (EmailText): subjects + the From:/Subject: labels
     std::vector<std::vector<std::u16string>> emailBodies_;  // the EmXxx body files (order = kEmailBodyFiles in cutscene.cpp)
     std::vector<pdaemail::Email> emails_;    // the PDA inbox (the save-game email array the port owns; sendEmail appends)
+    ctw::DrugMarket drugMarket_;             // the drug economy: the 6 commodities (cStockMarket::AddCommodityItems), driven by the PDA trade app
     UiText uiText_;                          // e_stats.gxt: the PDA Stats labels (StatsText, id >= 0x52E)
     int32_t deathEye_[3] = {}, restartFallback_[3] = {};
     uint16_t deathYaw_ = 0, deathPitch_ = 0;

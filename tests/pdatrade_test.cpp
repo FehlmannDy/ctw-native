@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+// Tests for pdatrade::TradeApp (the PDA drug buy/sell screen): a tap on a row's buy/sell zone drives
+// ctw::DrugMarket through the bound wallet, moving the player's money and the commodity inventory -- the real
+// game-state effect of the screen. Synthetic data only; no game assets. TradeApp::onInput is the ported vtable
+// entry (cPdaApp +0xe0), so the test aims a Touch at a known row via the app's public row geometry.
+#include "../port/game/pdatrade.h"
+#include "../port/game/dealer.h"
+#include "../port/game/hud.h"
+#include "../port/game/guiwnd.h"
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <string>
+
+// Stubs for the few engine symbols TradeApp references, so the test is self-contained (no engine/SDL/renderer
+// runtime, like dealertest): the render text/rect helpers draw nothing, and the HUD-SFX callback is left unset
+// (TradeApp::onInput guards `if (Gui::PlayHudSfx)`), so the buy/sell effect is exercised without any audio/graphics.
+void Hud_Text16(float, float, float, uint32_t, const std::u16string&) {}
+void Hud_Rect(float, float, float, float, uint32_t) {}
+float Hud_TextWidth(const std::string&, float) { return 0.f; }
+namespace Gui { std::function<void(int, int)> PlayHudSfx; }
+
+using namespace pdatrade;
+
+namespace {
+// A touch at a row's buy (left half) or sell (right half) zone.
+pda::Touch rowTap(int row, bool buy) {
+    pda::Touch t;
+    t.down = true;
+    t.pressed = true;
+    t.x = buy ? TradeApp::kListX + 10.f : TradeApp::kListX + TradeApp::kListW - 10.f;
+    t.y = TradeApp::kRowTop + row * TradeApp::kRowHeight + 10.f;
+    return t;
+}
+}  // namespace
+
+int main() {
+    // A synthetic market: a cheap drug (id 0x448 @ 15) and a mid drug (id 0x44c @ 175), the real tiers/prices.
+    ctw::DrugMarket market;
+    const int cheap = market.addCommodity(0x448, ctw::DrugTier::Cheap, 15);
+    const int mid = market.addCommodity(0x44c, ctw::DrugTier::Mid, 175);
+    assert(cheap == 0 && mid == 1);
+
+    // Wallet backed by a plain int the callbacks move (cPlayer clamps: take floors at 0, give caps at 99,999,999).
+    int32_t cash = 1000;
+    TradeApp app(0x4c /* placeholder ePdaApp id; onInput does not use it */);
+    app.init(&market,
+             [](uint16_t) { return std::u16string(u"drug"); },
+             [&] { return cash; },
+             [&](uint32_t a) { int64_t v = (int64_t)cash - (int64_t)a; cash = v < 0 ? 0 : (int32_t)v; },
+             [&](uint32_t a) { int64_t v = (int64_t)cash + (int64_t)a; cash = v > 99999999 ? 99999999 : (int32_t)v; });
+
+    // --- Buying one cheap unit debits 15 and adds one to the stash. ---
+    app.onInput(rowTap(cheap, true));
+    assert(cash == 985);
+    assert(market.quantityOf(cheap) == 1);
+    assert(market.heldTotal() == 1);
+
+    // --- Buying one mid unit debits 175. ---
+    app.onInput(rowTap(mid, true));
+    assert(cash == 985 - 175);
+    assert(market.quantityOf(mid) == 1);
+    assert(market.heldTotal() == 2);
+
+    // --- Selling the cheap unit credits 15 and empties that slot; the mid unit stays. ---
+    app.onInput(rowTap(cheap, false));
+    assert(cash == 985 - 175 + 15);
+    assert(market.quantityOf(cheap) == 0);
+    assert(market.heldTotal() == 1);
+
+    // --- Selling an empty slot is a no-op (no money moved). ---
+    int32_t before = cash;
+    app.onInput(rowTap(cheap, false));
+    assert(cash == before);
+    assert(market.quantityOf(cheap) == 0);
+
+    // --- A buy the wallet can't afford leaves money and inventory unchanged. ---
+    cash = 10;  // < 175
+    const uint16_t midQ = market.quantityOf(mid);
+    app.onInput(rowTap(mid, true));
+    assert(cash == 10);
+    assert(market.quantityOf(mid) == midQ);
+
+    // --- A release (not a press) does nothing; a touch above the first row is ignored. ---
+    pda::Touch release = rowTap(cheap, true);
+    release.pressed = false;
+    int32_t c0 = cash;
+    app.onInput(release);
+    assert(cash == c0);
+
+    pda::Touch above;
+    above.pressed = true;
+    above.x = TradeApp::kListX + 10.f;
+    above.y = TradeApp::kRowTop - 50.f;
+    app.onInput(above);
+    assert(cash == c0);
+
+    std::printf("pdatrade_test OK\n");
+    return 0;
+}

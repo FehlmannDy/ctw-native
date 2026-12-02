@@ -4,6 +4,7 @@
 #include "game.h"
 #include "pdamap.h"
 #include "pdacontacts.h"
+#include "pdatrade.h"
 #include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
@@ -162,6 +163,19 @@ bool Game::init(const std::string& data, const std::string& mods) {
                 for (size_t i = 0; i < g.count(); ++i) table.push_back(g.get(i));
             emailBodies_.push_back(std::move(table));
         }
+    }
+    {   // The drug economy. cStockMarket::AddCommodityItems (0xcefe64) registers exactly 6 commodities; each is a
+        // (GXT name-tag id, tier, standard price) from the cTradeItem[6] master table (0x10803dc, built at 0x8c5c34)
+        // via PDAImpl::GetStandardPrice. Names resolve through e_main.gxt (GlobalText): 0x448 Weed, 0x44a Downers,
+        // 0x44c Ecstasy, 0x44e Acid, 0x450 Heroin, 0x452 Coke. The port injects the names at run time (mainText), never
+        // baking a string. The per-dealer fluctuating prices / stock subsets (GetStockForDealer) are a separate, not-yet
+        // ported layer; the market here starts at the static standard prices.
+        struct { uint16_t id; ctw::DrugTier tier; int price; } kCommodities[] = {
+            {0x448, ctw::DrugTier::Cheap, 15},  {0x44a, ctw::DrugTier::Cheap, 20},
+            {0x44c, ctw::DrugTier::Mid, 175},   {0x44e, ctw::DrugTier::Mid, 190},
+            {0x450, ctw::DrugTier::Expensive, 650}, {0x452, ctw::DrugTier::Expensive, 725},
+        };
+        for (const auto& c : kCommodities) drugMarket_.addCommodity(c.id, c.tier, c.price);
     }
     uiText_.load(dataDir);   // e_stats.gxt: the PDA Stats labels (optional; pdaGxt falls back to "#id" if absent)
     pda.loadTheme(dataDir);  // SS_PdaSprites: the PDA app-title banner art (optional; themeLoaded() gates its use)
@@ -2523,7 +2537,7 @@ std::u16string Game::pdaGxt(uint16_t id) const {
     return key;
 }
 
-void Game::openPda() {
+void Game::openPda(int initialApp) {
     static SaveProgress save;
     save = saveGame.progress();   // the live SaveProgress from the loaded save (medals, race times, cams, safehouses)
     pdaStats.init(&stats, &save, [this](uint16_t id) { return pdaGxt(id); });
@@ -2586,10 +2600,27 @@ void Game::openPda() {
             e->loadSheet(dataDir);   // SS_Email: the envelope sprites (your own extracted sheet)
             return e;
         }
+        if (id == (int)pda::kAppTrade) {
+            // cTradeApp (0x37), the dealer buy/sell screen, driving the port's DrugMarket (cStockMarket /
+            // cTradeManager::DoTrade). The real screen is opened by a street dealer with that dealer's stock subset
+            // (GetStockForDealer); the port's dealer layer (cAmbDealer) is not yet ported, so this hosts the full
+            // 6-commodity market at its standard prices. Drug names resolve through e_main.gxt (GlobalText), money
+            // through the player wallet (cPlayer GiveMoney/TakeMoney).
+            auto t = std::make_unique<pdatrade::TradeApp>((int)pda::kAppTrade);
+            t->init(&drugMarket_,
+                    [this](uint16_t tag) { return mainText(tag); },
+                    [this] { return money; },
+                    [this](uint32_t a) { takeMoney(a); },
+                    [this](uint32_t a) { giveMoney(a); });
+            return t;
+        }
         return std::make_unique<StatsPdaApp>(id, *this);
     };
     pda.enable(true, true);
-    pda.openHome();   // open to the app gallery (home), not straight into Stats
+    if (initialApp != pda::kAppNone)
+        pda.openAppDirect(initialApp);   // straight into a non-gallery app (cPda::LoadApp), e.g. the dealer trade screen
+    else
+        pda.openHome();   // open to the app gallery (home), not straight into Stats
     pdaOpen_ = true;
 }
 

@@ -55,6 +55,8 @@ enum : int {
     kAppStats    = 0x30,
     kAppContacts = 0x4b,
     kAppEmail    = 0x22,   // cEmailApp (cPdaApp::cPdaApp(0x22,0x40); SwitchApp case 0x7a41b0)
+    kAppTrade    = 0x37,   // cTradeApp buy/sell (cTradeApp::cTradeApp 0x7cd590 -> cPdaApp ctor id 0x37). Dealer-driven:
+                           // cAmbDealer::DoTrade -> StartTrading -> cPda::LoadApp(0x37); it has NO home-gallery icon.
 };
 
 // eResetOption passed through LoadApp (+0x1770). The shell only stores it; apps interpret it.
@@ -141,6 +143,10 @@ public:
 
     // cPda::LoadApp: switch to appId with a transition. reset/forward are stored and passed to the factory.
     void loadApp(int appId, ResetOption reset = ResetOption::None);
+    // Open the shell straight into a hosted app, bypassing the HOME gallery (leave home mode, then LoadApp). This is
+    // the cPda::LoadApp entry a non-gallery caller uses -- e.g. cTradeManager::StartTrading does LoadApp(0x37) for the
+    // dealer trade screen (kAppTrade), which has no home-gallery icon. enable(...) must have run first.
+    void openAppDirect(int appId, ResetOption reset = ResetOption::None);
     // Queue a load that fires once the current app has settled (cPda::ProcessDeferedAppLoading via +0x176c).
     void deferLoadApp(int appId, ResetOption reset = ResetOption::None);
 
