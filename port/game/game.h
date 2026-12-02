@@ -58,6 +58,7 @@
 #include "bombdisposalview.h"
 #include "scratchcardsview.h"
 #include "emptythebootview.h"
+#include "tattooparlour.h"
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
@@ -392,6 +393,9 @@ public:
     void startBombDisposal();
     void startScratchCards(int level);
     void startEmptyBoot();
+    // cTattooParlour end-of-minigame reward (tattooparlour.h): turn the gesture minigame's pass count into the cash
+    // reward + medal + best score. The gesture minigame that produces `passes` is not ported; this is its downstream.
+    tattooparlour::Reward applyTattooParlourResult(int passes);
     bool safeCrackOn_ = false;    // the safe-cracking view is active (its logic exposes no active() flag of its own)
     bool mgPrevDown_ = false;     // the previous mouse-button state, to turn the mouse into down/move/up for a view
     // cMinigameCam: the active camera while a minigame has it (it replaces the driving camera)

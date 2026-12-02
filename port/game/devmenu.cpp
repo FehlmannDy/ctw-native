@@ -359,6 +359,23 @@ void DevMenu::build(Game& g) {
         action("Scratch card - $4 (play - drag to scratch, Esc to close)", [this, &g] { open_ = false; g.startScratchCards(0); });
         action("Scratch card - $10 top-prize (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(1); });
         action("Scratch card - $15 jackpot (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(4); });
+
+        // Tattoo parlour: the gesture-tracing minigame is not ported (its GL/stylus half is reported in
+        // tattooparlour.h); these feed a chosen pass count into cTattooParlour's end-of-minigame reward and report
+        // the cash, medal and best-score effects it applies to live game state.
+        auto tattoo = [this, &g](int passes) {
+            const int32_t before = g.money;
+            const tattooparlour::Reward r = g.applyTattooParlourResult(passes);
+            static const char* const medals[] = {"no medal", "bronze", "silver", "gold"};
+            status_ = "Tattoo parlour: " + std::to_string(passes) + " gestures -> +$" +
+                      std::to_string(g.money - before) + " (" + medals[r.medal] + ", x" +
+                      std::to_string(r.multiplier) + "); best score now " +
+                      std::to_string(g.saveGame.tattooBestScore()) + ".";
+        };
+        action("Tattoo parlour: finish with 8 gestures (no medal)", [tattoo] { tattoo(8); });
+        action("Tattoo parlour: finish with 12 gestures (bronze)", [tattoo] { tattoo(12); });
+        action("Tattoo parlour: finish with 17 gestures (silver)", [tattoo] { tattoo(17); });
+        action("Tattoo parlour: finish with 22 gestures (gold)", [tattoo] { tattoo(22); });
         break;
     }
     }
