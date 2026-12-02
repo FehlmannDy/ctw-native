@@ -162,6 +162,25 @@ void testPriceFluctuationWithinBand() {
         m.updatePrices(rng.fn());               // 160-5 = 155 in [150,500] -> accept
         check(m.commodity(0).standardPrice == 155, "mid price -5 -> 155 (in band)");
     }
+    // The 1-in-101 global small walk (RandomInt(0,100)==0): every commodity nudged by RandomInt(-5,5), in-band only.
+    {
+        DrugMarket m;
+        m.addCommodity(0x448, DrugTier::Cheap, 50);       // cheap, far from band edges
+        m.addCommodity(0x450, DrugTier::Expensive, 650);  // expensive
+        // rnd: the (0,100) roll hits 0 (take the global branch); the (-5,5) nudge returns +3.
+        auto rnd = [](int lo, int hi) { return (lo == 0 && hi == 100) ? 0 : (lo == -5 && hi == 5 ? 3 : 0); };
+        m.updatePrices(rnd);
+        check(m.commodity(0).standardPrice == 53, "global walk: cheap 50 -> 53");
+        check(m.commodity(1).standardPrice == 653, "global walk: expensive 650 -> 653");
+    }
+    // The global walk still rejects an out-of-band result (expensive ceiling 1000).
+    {
+        DrugMarket m;
+        m.addCommodity(0x450, DrugTier::Expensive, 999);
+        auto rnd = [](int lo, int hi) { return (lo == 0 && hi == 100) ? 0 : (lo == -5 && hi == 5 ? 5 : 0); };
+        m.updatePrices(rnd);                              // 999+5 = 1004 > 1000 -> reject
+        check(m.commodity(0).standardPrice == 999, "global walk capped at 1000 (reject)");
+    }
 }
 
 void testResetStandardPrices() {

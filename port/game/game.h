@@ -545,6 +545,7 @@ private:
     std::vector<std::vector<std::u16string>> emailBodies_;  // the EmXxx body files (order = kEmailBodyFiles in cutscene.cpp)
     std::vector<pdaemail::Email> emails_;    // the PDA inbox (the save-game email array the port owns; sendEmail appends)
     ctw::DrugMarket drugMarket_;             // the drug economy: the 6 commodities (cStockMarket::AddCommodityItems), driven by the PDA trade app
+    int drugMarketTick_ = 0;                 // cStockMarket::Update's self-rearming timer (60 sim frames; see tick())
     UiText uiText_;                          // e_stats.gxt: the PDA Stats labels (StatsText, id >= 0x52E)
     int32_t deathEye_[3] = {}, restartFallback_[3] = {};
     uint16_t deathYaw_ = 0, deathPitch_ = 0;

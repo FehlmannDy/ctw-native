@@ -246,12 +246,6 @@ void DevMenu::build(Game& g) {
         break;
     }
     case 6: {   // Economy (dev): the Ammu-Zone store and the drug market, wired for testing in-game
-        if (!marketReady_) {   // seed the drug market once: one commodity per price tier (prices injected here)
-            market_.addCommodity(0, ctw::DrugTier::Cheap, 50);
-            market_.addCommodity(0, ctw::DrugTier::Mid, 300);
-            market_.addCommodity(0, ctw::DrugTier::Expensive, 800);
-            marketReady_ = true;
-        }
         Row money;
         money.label = "Money";
         money.value = [&g] { return "$" + std::to_string(g.money); };
@@ -275,27 +269,33 @@ void DevMenu::build(Game& g) {
         action("Ammu-Zone: buy a pistol ($300)", [buy] { buy(5, 300, "pistol"); });
         action("Ammu-Zone: buy an SMG ($900)", [buy] { buy(9, 900, "SMG"); });
 
-        // Drug market (cStockMarket + cTradeManager): buy/sell the mid-tier commodity and tick the prices.
+        // Drug market (cStockMarket + cTradeManager): the SHARED Game::drugMarket_ (the real 6 commodities the PDA
+        // trade app uses). Buy/sell a mid-tier drug (Ecstasy, index 2) and tick the fluctuating prices; the name
+        // resolves from e_main.gxt. Changes here are visible on the trade screen (same market).
+        constexpr int kDrug = 2;   // real market order: 0 Weed, 1 Downers, 2 Ecstasy, 3 Acid, 4 Heroin, 5 Coke
+        std::string ename;
+        for (char16_t ch : g.mainText(g.drugMarket().commodity(kDrug).textTagId)) ename += (ch < 128 ? (char)ch : '?');
         Row drug;
-        drug.label = "Drug (mid tier): price / held";
-        drug.value = [this] {
-            return "$" + std::to_string(market_.commodity(1).standardPrice) + " / " + std::to_string(market_.quantityOf(1));
+        drug.label = ename + " (mid tier): price / held";
+        drug.value = [&g] {
+            return "$" + std::to_string(g.drugMarket().commodity(kDrug).standardPrice) + " / " +
+                   std::to_string(g.drugMarket().quantityOf(kDrug));
         };
         rows_.push_back(std::move(drug));
         action("Drug market: buy 1 unit", [this, &g] {
             GameWallet w(g);
-            const int price = market_.commodity(1).standardPrice;
-            status_ = market_.buy(w, 1, 1, price) ? "Bought 1 unit for $" + std::to_string(price) + "."
-                                                  : "Can't buy (no money or stash full).";
+            const int price = g.drugMarket().commodity(kDrug).standardPrice;
+            status_ = g.drugMarket().buy(w, kDrug, 1, price) ? "Bought 1 unit for $" + std::to_string(price) + "."
+                                                             : "Can't buy (no money or stash full).";
         });
         action("Drug market: sell 1 unit", [this, &g] {
             GameWallet w(g);
-            const int price = market_.commodity(1).standardPrice;
-            status_ = market_.sell(w, 1, 1, price) ? "Sold 1 unit for $" + std::to_string(price) + "."
-                                                   : "Nothing to sell.";
+            const int price = g.drugMarket().commodity(kDrug).standardPrice;
+            status_ = g.drugMarket().sell(w, kDrug, 1, price) ? "Sold 1 unit for $" + std::to_string(price) + "."
+                                                              : "Nothing to sell.";
         });
-        action("Drug market: tick prices", [this] {
-            market_.updatePrices([](int lo, int hi) { return lo + (hi > lo ? std::rand() % (hi - lo + 1) : 0); });
+        action("Drug market: tick prices", [this, &g] {
+            g.drugMarket().updatePrices([](int lo, int hi) { return lo + (hi > lo ? std::rand() % (hi - lo + 1) : 0); });
             status_ = "Prices ticked.";
         });
         break;

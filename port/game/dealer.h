@@ -92,11 +92,13 @@ public:
     const Commodity& commodity(int idx) const { return market_[idx]; }
 
     // cStockMarket::Update (0x00cf009c) price fluctuation: run one market pass.
-    // Each commodity has a 1-in-11 chance to tick (RandomInt(0,10)==0); on a tick
-    // a delta RandomInt(deltaMin,deltaMax) is added and the new price is accepted
-    // only if it stays within the tier band, otherwise the old price is kept.
-    // The scheduling/gating of this pass (the cStockMarket script process,
-    // WorldImpl::AreDealersUnlocked, mission checks) is NOT ported -- see header.
+    // A 1-in-101 roll (RandomInt(0,100)==0) instead nudges EVERY commodity by a
+    // small RandomInt(-5,5); otherwise each commodity has a 1-in-11 chance to tick
+    // (RandomInt(0,10)==0) with a tier-sized delta RandomInt(deltaMin,deltaMax).
+    // Either way a new price is kept only if it stays within the tier band.
+    // The scheduling of this pass is a self-rearming script-process timer: 60 ticks
+    // once WorldImpl::AreDealersUnlocked, 90 while locked (Game drives it every 60
+    // frames; the unlock gate / 90-tick locked period are NOT ported -- see header).
     void updatePrices(const RandomIntFn& rnd);
 
     // cStockMarket::FinishedDeal (0x00923854) price reset: after a deal, restore

@@ -1721,6 +1721,17 @@ void Game::tick() {
     widescreen.update();   // cCamera::Update
     safehouses.tick(*this);
     scriptSwaps.tick(*this);
+    // cStockMarket::Update: the drug market is a self-rearming script-process timer that walks the commodity prices
+    // within their tier bands. The original re-arms TimerImpl::Wait(0x3c=60) once WorldImpl::AreDealersUnlocked (90
+    // while locked); the port runs it every 60 sim frames. Not ported: the AreDealersUnlocked gate and the 90-tick
+    // locked period (no story-unlock flag in the port) and the mid-deal price pause (byte +0x49c). RandomInt via the
+    // game's non-critical RNG. The fluctuation shows on the PDA trade screen between visits.
+    if (++drugMarketTick_ >= 60) {
+        drugMarketTick_ = 0;
+        drugMarket_.updatePrices([](int lo, int hi) {
+            return lo + (hi > lo ? (int)Rand32NonCritical((uint32_t)(hi - lo + 1)) : 0);
+        });
+    }
     {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
         int touch[2], mx, my;
         const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;

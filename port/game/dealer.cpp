@@ -29,9 +29,20 @@ int DrugMarket::addCommodity(uint16_t textTagId, DrugTier tier, int standardPric
 
 // cStockMarket::Update (0x00cf009c) -- one price-fluctuation pass.
 void DrugMarket::updatePrices(const RandomIntFn& rnd) {
+    // cStockMarket::Update price walk. Once per market tick a 1-in-101 roll (0xcf02c4: RandomInt(0,100)==0) does a
+    // GLOBAL small walk -- every commodity is nudged by RandomInt(-5,5) (0xcf043c); otherwise (the common case) each
+    // commodity independently has a 1-in-11 chance (0xcf0328: RandomInt(0,10)==0) of a tier-sized step
+    // RandomInt(deltaMin,deltaMax) (0xcf0350). Either branch keeps a new price only if it stays within the tier band.
+    if (rnd(0, 100) == 0) {                             // 0xcf02c4: the global small-walk tick
+        for (Commodity& c : market_) {
+            int candidate = c.standardPrice + rnd(-5, 5);   // 0xcf043c: RandomInt(-5,5) on every commodity
+            if (inBand(c.tier, candidate))
+                c.standardPrice = candidate;
+        }
+        return;
+    }
     for (Commodity& c : market_) {
-        // 0xcf0328: RandomInt(0,10); update this commodity only when the roll is 0.
-        if (rnd(0, 10) != 0)
+        if (rnd(0, 10) != 0)                            // 0xcf0328: per-commodity 1-in-11 gate
             continue;
         const TierRule& r = rule(c.tier);
         int delta = rnd(r.deltaMin, r.deltaMax);        // 0xcf0350: RandomInt(lo,hi)

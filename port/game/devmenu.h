@@ -42,6 +42,4 @@ private:
     int carStyle_ = 0;                                    // eSinkingVehicleStyle for the minigame
     std::string status_;                                  // the last action's result
     int lastMouse_[2] = {-1, -1};
-    ctw::DrugMarket market_;                              // the Economy page's drug market (seeded once)
-    bool marketReady_ = false;
 };
