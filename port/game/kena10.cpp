@@ -238,6 +238,10 @@ private:
                 // the three cars are out of audio range and the scene is silent.
                 game.setFocusOverride(lead->pos);
             }
+            // The midtro is a cutscene: no gameplay HUD objective. The normal flow's enter/drive objective (0x541/
+            // 0x542) can be (re)set a frame after the demo starts (the intro sequence's callback lands late), so keep
+            // it suppressed every frame while the demo runs, rather than only once at the start.
+            if (game.hudText.objectiveShown()) game.hudText.deleteCurrentObjective();
         }
     }
 
@@ -283,6 +287,11 @@ private:
     // scripted car cannot be the player's car. After the demo: the reaction comic, then the lose-the-cops phase.
     void startMidtroDemo() {
         midtroDemo_ = true;
+        // The midtro is a cutscene (cMidtro::BeginCutscene -> StartCutscene): the gameplay HUD objective and any help
+        // prompt are cleared for it. Without this the pre-midtro "Get in Kenny's car" objective (0x541) stays on screen
+        // through the whole takedown demo.
+        g_->hudText.deleteCurrentObjective();
+        g_->hudText.clearHelp();
         spawnMidtroCars();
         wait(100, [this] { screechAt(1); });           // FrameEventCounter 0x64: the crash/screech cue before cop 1
         wait(116, [this] { takedownMidtroCar(1); });   // FrameEventCounter 0x74: cop car 1 taken down on screen
