@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -18,9 +19,24 @@ class Game;
 class DealerMap {
 public:
     bool load(const std::string& dataDir);          // reads dataDir/dealer_tables.bin
-    bool load(const std::vector<uint8_t>& bytes);   // for tests (synthetic bytes)
     int count() const { return static_cast<int>(dealers_.size()); }
     const int32_t* position(int i) const { return dealers_[i].pos; }
+
+    // Parse the extracted table (magic "CTWDLR01" + N x {x,y,z} int32). Inline + Game-free so tests use it directly.
+    bool load(const std::vector<uint8_t>& bytes) {
+        dealers_.clear();
+        if (bytes.size() < 8 || std::memcmp(bytes.data(), "CTWDLR01", 8) != 0) return false;
+        const size_t body = bytes.size() - 8;
+        if (body % 12 != 0) return false;                       // each record is three int32 {x, y, z}
+        const int n = static_cast<int>(body / 12);
+        dealers_.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            Dealer d{};
+            std::memcpy(d.pos, bytes.data() + 8 + i * 12, 12);   // little-endian int32 triple, as stored
+            dealers_.push_back(d);
+        }
+        return true;
+    }
 
     // Per-frame update: a proximity dot for each nearby undiscovered dealer, the bag icon for each discovered one,
     // and no blip for the rest. All dealer blips are suppressed while a mission is active (cDealerInfo::Blip's
@@ -28,13 +44,18 @@ public:
     void tick(Game& game);
 
     // Mark dealer i discovered (SaveGameImpl::DealerFound(i, true)): it becomes the permanent bag-icon contact. The
-    // port keeps the found flags here because the save-script found-byte array is not ported.
-    void discover(int i);
+    // port keeps the found flags here because the save-script found-byte array is not ported. tick() turns its dot
+    // into the bag next frame. (Inline + Game-free: the discovery state machine is exercised directly in tests.)
+    void discover(int i) { if (i >= 0 && i < count()) dealers_[i].found = true; }
     bool found(int i) const { return i >= 0 && i < count() && dealers_[i].found; }
-    int discoveredCount() const;
+    int discoveredCount() const {
+        int c = 0;
+        for (const Dealer& d : dealers_) c += d.found ? 1 : 0;
+        return c;
+    }
 
     // Dev: mark every dealer discovered (reveal all bag icons) / clear. Idempotent.
-    void revealAll(bool on);
+    void revealAll(bool on) { for (Dealer& d : dealers_) d.found = on; }
 
     static constexpr int kBlipBase = 0x5D000;      // blip id = kBlipBase + dealer index
     static constexpr uint32_t kBlipColour = 0xFFFFFFFFu;   // rgba unused: the radar colours blips by sprite/palette
@@ -44,6 +65,7 @@ public:
     static constexpr int kDotSprite = 0x13;   // 19
     static constexpr int kBagSprite = 0x17;   // 23
     static constexpr int kBlipPalette = 9;    // ChangeBlipStyle(9,...): palette 9 -> marker colour 4 = blue (16,144,208)
+    static constexpr int kTalkHelpText = 0x164;   // DisplayHelp id 356: the "trade" prompt (cAmbDealer::PrintTrade)
 
 private:
     struct Dealer {
@@ -52,8 +74,13 @@ private:
         int8_t blipState = 0;        // 0 none, 1 proximity dot, 2 bag icon (to avoid re-blipping every frame)
     };
     void setBlip(Game& game, int i, int8_t state);   // apply blipState transition
+    void updateTalkPrompt(Game& game, bool missionActive);   // on-foot proximity trade prompt (cAmbDealer::PrintTrade)
 
     std::vector<Dealer> dealers_;
+    int talkTarget_ = -1;   // the dealer whose trade prompt is showing, or -1
+    // cAmbDealer::DefaultCallbacks vicinity radii: enter the trade prompt at 5.0u, drop it at 6.0u (hysteresis).
+    static constexpr float kTalkEnter = 5.f;
+    static constexpr float kTalkLeave = 6.f;
     // The reveal box: cAmbDealerHandler's cPositionList radius 0x3EFEE Q12 = 62.9956 world units, tested as a
     // per-axis (Chebyshev) box on x/y (|dx| < R AND |dy| < R). Within it the game spawns the dealer ped and shows
     // its blip (the "dot"). Not ported: the ambient dealer PED itself (cAmbDealer::Create) and its 20.0u anti-pop-in

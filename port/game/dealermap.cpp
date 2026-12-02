@@ -7,35 +7,13 @@
 // nearby undiscovered dealer and the drug-bag icon for a discovered (dealt-with) one.
 #include "dealermap.h"
 #include "game.h"
+#include "pda.h"
 #include "os/datafile.h"
 #include <cstring>
 
 bool DealerMap::load(const std::string& dataDir) {
     std::vector<uint8_t> bytes;
     return Data_ReadAll(dataDir + "/dealer_tables.bin", bytes) && load(bytes);
-}
-
-bool DealerMap::load(const std::vector<uint8_t>& bytes) {
-    dealers_.clear();
-    if (bytes.size() < 8 || std::memcmp(bytes.data(), "CTWDLR01", 8) != 0)
-        return false;
-    const size_t body = bytes.size() - 8;
-    if (body % 12 != 0)
-        return false;                       // each record is three int32 {x, y, z}
-    const int n = static_cast<int>(body / 12);
-    dealers_.reserve(n);
-    for (int i = 0; i < n; ++i) {
-        Dealer d{};
-        std::memcpy(d.pos, bytes.data() + 8 + i * 12, 12);   // little-endian int32 triple, as stored
-        dealers_.push_back(d);
-    }
-    return true;
-}
-
-int DealerMap::discoveredCount() const {
-    int c = 0;
-    for (const Dealer& d : dealers_) c += d.found ? 1 : 0;
-    return c;
 }
 
 void DealerMap::setBlip(Game& game, int i, int8_t state) {
@@ -84,14 +62,41 @@ void DealerMap::tick(Game& game) {
         if (want != d.blipState)
             setBlip(game, i, want);
     }
+    updateTalkPrompt(game, missionActive);
 }
 
-void DealerMap::discover(int i) {
-    if (i >= 0 && i < count())
-        dealers_[i].found = true;   // tick() swaps its proximity dot for the bag icon next frame
+// cAmbDealer::PrintTrade / DoTrade: when the player is near an undiscovered dealer ON FOOT, show the trade prompt
+// (DisplayHelp 0x164). Tapping it fires the help callback = DoTrade: the dealer is marked found (its blue dot turns
+// into the permanent bag contact) and the trade screen opens. The dealer must be approached on foot (PrintTrade
+// bails when Ped::GetVehicle(player) is valid) and no mission / PDA may be up. Hysteresis: prompt at 5.0u, drop at
+// 6.0u. Not ported: cStockMarket::GetStockForDealer (this dealer's own buy stock) -- the trade opens on the shared
+// standard market, the same screen the dev "Open drug trade" uses.
+void DealerMap::updateTalkPrompt(Game& game, bool missionActive) {
+    const bool canTalk = !missionActive && game.playerCar == -1 && !game.pdaOpen_;
+    const int32_t* p = game.player.pos;
+    int near = -1;
+    if (canTalk) {
+        // keep the current target until the player leaves its 6.0u ring; otherwise pick the nearest within 5.0u
+        float best = (talkTarget_ >= 0 ? kTalkLeave : kTalkEnter);
+        best *= best;
+        for (int i = 0; i < count(); ++i) {
+            if (dealers_[i].found) continue;
+            const float dx = (dealers_[i].pos[0] - p[0]) / 4096.f, dy = (dealers_[i].pos[1] - p[1]) / 4096.f;
+            const float d2 = dx * dx + dy * dy;
+            const float gate = (i == talkTarget_) ? kTalkLeave * kTalkLeave : kTalkEnter * kTalkEnter;
+            if (d2 < gate && d2 < best) { best = d2; near = i; }
+        }
+    }
+    if (near >= 0) {
+        talkTarget_ = near;
+        // DisplayHelp(0x164) with the DoTrade callback; re-issued each frame keeps it on screen (it just refreshes).
+        game.hudText.displayHelp(game.mainText(kTalkHelpText), 0, true, false, [this, &game, near] {
+            discover(near);                           // WorldImpl::DealerFound(id, true): dot -> permanent bag
+            game.openPda((int)pda::kAppTrade);        // PDAImpl::ActivateTradeApp (the 0x37 trade screen)
+        });
+    } else if (talkTarget_ >= 0) {
+        talkTarget_ = -1;
+        game.hudText.clearHelp();                     // left the dealer: drop the prompt
+    }
 }
 
-void DealerMap::revealAll(bool on) {
-    for (Dealer& d : dealers_)
-        d.found = on;               // tick() applies the blip change; dev reveal/clear of all bag icons
-}
