@@ -58,6 +58,7 @@
 #include "bombdisposalview.h"
 #include "scratchcardsview.h"
 #include "emptythebootview.h"
+#include "craneview.h"
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
@@ -387,11 +388,13 @@ public:
     ScratchCardsView scratchCards;
     scratchcards::SaveState scratchSave_;   // the pity/stats/safehouse state SetupCard reads and writes
     EmptyTheBootView emptyBoot;
+    CraneView crane;
     void startSafeCrack();
     void startDrugVanSlash();
     void startBombDisposal();
     void startScratchCards(int level);
     void startEmptyBoot();
+    void startCrane();
     bool safeCrackOn_ = false;    // the safe-cracking view is active (its logic exposes no active() flag of its own)
     bool mgPrevDown_ = false;     // the previous mouse-button state, to turn the mouse into down/move/up for a view
     // cMinigameCam: the active camera while a minigame has it (it replaces the driving camera)
