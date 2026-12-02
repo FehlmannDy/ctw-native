@@ -35,6 +35,38 @@
 static Game g_game;
 Game& TheGame() { return g_game; }
 
+// Per-drug accent colours for the trade screen, read from the game's own sprite palette.
+//
+// FIDELITY NOTE (documented deviation, blessed by the project owner). The original drug-deal screen (Gui::cBaseTradeApp)
+// draws each drug as a recoloured bag sprite from the paletted sheet SS_Trade.bin + BottomScreenTradePaletteSprites.pal.
+// The per-drug palette index is traced (FillPlayersBag 0x7567f0: sprite+0x1f = base[drugType], base = table 0x482f40 or
+// 0x482f54), but it selects palette banks 10..13, which are GREYSCALE shading ramps -- the drug's actual colour is
+// produced by the ABSENT SS_Trade.png texels, not by a colour readable from the palette alone (SS_Trade.png ships in
+// neither ROM.WAD, the APK, nor game.pak in a reachable form; only the defs + palette do). So the true per-drug colour
+// is not recoverable. Instead the port tints each drug with a REAL bright entry from the same palette
+// (BottomScreenTradePaletteSprites.pal, read from the user's own ROM.WAD at runtime -- nothing baked); the drug->entry
+// ASSIGNMENT below is the port's choice, not the game's mapping. If the palette is unavailable the colours stay 0 and
+// the trade screen falls back to its neutral text.
+void Game::loadDrugColours() {
+    GameFs fs;
+    std::vector<uint8_t> pal;
+    if (!fs.open(dataDir) || !fs.read("BottomScreenTradePaletteSprites.pal", pal))
+        return;   // leave drugColour_ all-0 (neutral); the feature no-ops without the asset
+    // Chosen real palette entries (decoded bright colours): weed=green(9 #4AE64A), downers=blue(12 #6A83EE),
+    // ecstasy=yellow(15 #EEEE52), acid=cyan(68 #00C5F6), heroin=red(6 #EE4A4A), coke=white(3 #FFFFFF). Commodity order
+    // = Game::init's kCommodities (0=Weed..5=Coke).
+    static const int kDrugPaletteIndex[6] = {9, 12, 15, 68, 6, 3};
+    for (int i = 0; i < 6; ++i) {
+        const int p = kDrugPaletteIndex[i];
+        if ((size_t)(p * 2 + 1) >= pal.size()) { drugColour_[i] = 0; continue; }
+        const uint16_t v = (uint16_t)(pal[p * 2] | (pal[p * 2 + 1] << 8));   // BGR555, little-endian
+        const uint32_t r = ((v >> 0) & 31) * 255u / 31u;
+        const uint32_t g = ((v >> 5) & 31) * 255u / 31u;
+        const uint32_t b = ((v >> 10) & 31) * 255u / 31u;
+        drugColour_[i] = (r << 24) | (g << 16) | (b << 8) | 0xFFu;   // Hud rgba = 0xRRGGBBAA
+    }
+}
+
 bool Game::init(const std::string& data, const std::string& mods) {
     LoadingScreen loading;
     if (!loading.init(data)) fprintf(stderr, "loading artwork incomplete: SS_Loading / loading background unavailable\n");
@@ -178,6 +210,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
         };
         for (const auto& c : kCommodities) drugMarket_.addCommodity(c.id, c.tier, c.price);
     }
+    loadDrugColours();       // per-drug trade-screen accent colours from BottomScreenTradePaletteSprites.pal (optional)
     uiText_.load(dataDir);   // e_stats.gxt: the PDA Stats labels (optional; pdaGxt falls back to "#id" if absent)
     pda.loadTheme(dataDir);  // SS_PdaSprites: the PDA app-title banner art (optional; themeLoaded() gates its use)
     pda.loadBody(dataDir, Assets_PdaThemeTableResId());   // the PDA device body: the theme's bezel DXT from game.pak
@@ -2626,7 +2659,8 @@ void Game::openPda(int initialApp) {
                     [this](uint16_t tag) { return mainText(tag); },
                     [this] { return money; },
                     [this](uint32_t a) { takeMoney(a); },
-                    [this](uint32_t a) { giveMoney(a); });
+                    [this](uint32_t a) { giveMoney(a); },
+                    drugColour_);   // per-drug accent colours from the real trade palette (documented deviation)
             return t;
         }
         return std::make_unique<StatsPdaApp>(id, *this);

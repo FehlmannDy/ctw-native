@@ -41,13 +41,28 @@ std::u16string u16num(long v) {
 }
 }  // namespace
 
-void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn) {
+void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn,
+                    const uint32_t* drugColours) {
     market_ = market;
     name_ = std::move(name);
     wallet_.m = std::move(money);
     wallet_.sp = std::move(spend);
     wallet_.ea = std::move(earn);
+    drugColours_ = drugColours;
     sel_ = 0;
+}
+
+// The real trade palette accent for commodity i (Game::loadDrugColours), or `neutral` when no colour is available.
+// A sold-out offer row is dimmed by halving each RGB channel (the alpha is kept).
+uint32_t TradeApp::nameColour(int i, uint32_t neutral, bool dim) const {
+    uint32_t c = neutral;
+    if (drugColours_ && i >= 0 && i < 6 && drugColours_[i] != 0)
+        c = drugColours_[i];
+    if (dim) {
+        const uint32_t r = ((c >> 24) & 0xFF) >> 1, g = ((c >> 16) & 0xFF) >> 1, b = ((c >> 8) & 0xFF) >> 1;
+        c = (r << 24) | (g << 16) | (b << 8) | (c & 0xFF);
+    }
+    return c;
 }
 
 void TradeApp::onInput(const pda::Touch& t) {
@@ -105,7 +120,8 @@ void TradeApp::onRender(int width, int height) const {
             if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
             const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
             const uint32_t rowCol = o.quantity > 0 ? kText : kDim;   // dim a sold-out offer
-            Hud_Text16(kX + kColName, y + 8.f, 1.2f, rowCol, name);
+            // The drug name carries its real-palette accent colour (dimmed when the offer is sold out).
+            Hud_Text16(kX + kColName, y + 8.f, 1.2f, nameColour(o.idx, kText, o.quantity == 0), name);
             Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, rowCol, u"$" + u16num(o.price));
             Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, rowCol, u16num(o.quantity) + u" left");
             if (o.quantity > 0) Hud_Text16(kX + kColName, y + 36.f, 0.85f, kBuy, u"< BUY");
@@ -130,7 +146,8 @@ void TradeApp::onRender(int width, int height) const {
         const float y = kRowY + i * kRowH;
         if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
         const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
-        Hud_Text16(kX + kColName, y + 8.f, 1.2f, kText, name);
+        // The drug name carries its real-palette accent colour (Game::loadDrugColours); neutral if unavailable.
+        Hud_Text16(kX + kColName, y + 8.f, 1.2f, nameColour(i, kText, false), name);
         // Profit/loss marker + price tint for a held commodity: compare the current sell price against the average
         // price paid (cTradeApp::SetProfitLoss: cOffer+0 vs ccTradeInventory slot +0xa). Above cost = profit (green,
         // up), below = loss (red, down), equal or not held = neutral.

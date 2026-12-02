@@ -35,7 +35,10 @@ public:
     static constexpr float kListX = 70.f, kListW = 884.f, kRowTop = 150.f, kRowHeight = 64.f;
 
     // Bind the market (owned by the orchestrator so prices/inventory persist), the name resolver and the wallet.
-    void init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn);
+    // drugColours (optional, may be null) points to 6 per-commodity accent colours from the real trade palette
+    // (Game::loadDrugColours); a 0 entry or a null pointer means "draw the drug name neutral".
+    void init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn,
+              const uint32_t* drugColours = nullptr);
     bool onLoad() override { return market_ != nullptr; }
     void onInput(const pda::Touch& t) override;
     void onRender(int width, int height) const override;
@@ -54,7 +57,12 @@ private:
     ctw::DrugMarket* market_ = nullptr;
     NameFn name_;
     Wallet wallet_;
+    const uint32_t* drugColours_ = nullptr;   // 6 per-commodity accent colours (or null); see init()
     int sel_ = 0;   // highlighted row (for keyboard/visual; touch acts on the row under the cursor)
+
+    // The drug name colour for commodity index i: its real-palette accent (drugColours_[i]) if available, else neutral.
+    // dim=true halves it for a sold-out offer row.
+    uint32_t nameColour(int i, uint32_t neutral, bool dim) const;
 };
 
 }  // namespace pdatrade

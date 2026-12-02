@@ -418,6 +418,9 @@ public:
     std::u16string emailBody(uint16_t sender, uint16_t bodyId) const; // per-sender body GXT file, index = bodyId - 0x52f
     void sendEmail(uint16_t sender, uint16_t subject, uint16_t body, bool important);  // PDAImpl::SendEmail/AddEmailData
     ctw::DrugMarket& drugMarket() { return drugMarket_; }   // the drug economy, for the PDA trade app / dealers / tests
+    // Per-drug accent colours for the trade screen, read from the real BottomScreenTradePaletteSprites.pal (see
+    // loadDrugColours). 0 for an entry means "palette unavailable, draw neutral". Indexed by commodity 0..5.
+    const uint32_t* drugColours() const { return drugColour_; }
     DealerMap& dealerMap() { return dealerMap_; }           // the street dealers' map presence (blips)
     // ScriptPlayer::HasDeathArrestBeenExecuted: wasted or busted until the death watcher is done
     bool deathArrestExecuted() const { return deathTimer_ >= 0; }
@@ -554,6 +557,8 @@ private:
     std::vector<std::vector<std::u16string>> emailBodies_;  // the EmXxx body files (order = kEmailBodyFiles in cutscene.cpp)
     std::vector<pdaemail::Email> emails_;    // the PDA inbox (the save-game email array the port owns; sendEmail appends)
     ctw::DrugMarket drugMarket_;             // the drug economy: the 6 commodities (cStockMarket::AddCommodityItems), driven by the PDA trade app
+    uint32_t drugColour_[6] = {0, 0, 0, 0, 0, 0};   // per-drug accent colours from the real trade palette (loadDrugColours)
+    void loadDrugColours();                  // fills drugColour_ from BottomScreenTradePaletteSprites.pal (0 if absent)
     DealerMap dealerMap_;                    // the 81 street dealers' positions + map blips (cAmbDealerHandler::Init)
     int drugMarketTick_ = 0;                 // cStockMarket::Update's self-rearming timer (60 sim frames; see tick())
     UiText uiText_;                          // e_stats.gxt: the PDA Stats labels (StatsText, id >= 0x52E)
