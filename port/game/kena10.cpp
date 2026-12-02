@@ -50,6 +50,7 @@
 #include "mission.h"
 #include "game.h"
 #include "sequence.h"
+#include "gototask.h"   // VehicleGoTo: drive the cMidtro demo cars along their cRoute waypoints
 #include <cstdint>
 #include <cmath>
 
@@ -94,6 +95,26 @@ constexpr const char* kSeqMidtro3   = "CSS_KEN_A10_Takedown3.seq";   // cMidtro 
 constexpr const char* kSeqOutro     = "CSS_KEN_A10_Outro.seq";       // cOutro master
 constexpr const char* kSeqPaynSpray = "CSS_KEN_A10_PaynSpray.seq";   // cOutro pay'n'spray beat
 
+// cMidtro::StartOffTakeDownBit (0xb1935c): the three scripted takedown-demo cars + their cRoute routes (waypoint
+// lists @0x49815c / 0x4981dc / 0x49821c, world units, z=0). Three INDEPENDENT routes driven north; the arrival
+// radius is 5.0; the car keeps its spawn SetSpeed. The lead (model 94, ped 14) runs its full 8-waypoint route; the
+// two cop cars (model 18, ped 10, roof lights) are taken down partway (FrameEventCounter ticks 116/180).
+constexpr int kMidtroCount = 3;
+constexpr int kMidtroModel[3] = {94, 18, 18};
+constexpr int kMidtroPed[3]   = {14, 10, 10};
+constexpr int kMidtroSpeed[3] = {40, 45, 41};        // SetSpeed (lead 0x28, cop1 0x2d, cop2 0x29 = 41)
+constexpr bool kMidtroSiren[3] = {false, true, true};
+constexpr int kMidtroN[3] = {8, 4, 7};               // waypoint counts
+constexpr uint32_t kMidtroGoToFlags = 0x20000060u;   // cRoute SetGoTo flags (route+0x1c4)
+constexpr int32_t kMidtroWp[3][8][2] = {
+    {{fx(188.55f), fx(-851.64f)}, {fx(188.32f), fx(-758.76f)}, {fx(187.70f), fx(-735.06f)}, {fx(191.54f), fx(-728.27f)},
+     {fx(194.18f), fx(-709.95f)}, {fx(186.69f), fx(-676.21f)}, {fx(179.12f), fx(-655.68f)}, {fx(183.59f), fx(-621.05f)}},
+    {{fx(193.16f), fx(-863.87f)}, {fx(191.02f), fx(-779.59f)}, {fx(191.95f), fx(-730.87f)}, {fx(208.78f), fx(-717.26f)},
+     {0, 0}, {0, 0}, {0, 0}, {0, 0}},
+    {{fx(184.67f), fx(-870.06f)}, {fx(185.59f), fx(-793.80f)}, {fx(184.59f), fx(-745.11f)}, {fx(182.88f), fx(-724.93f)},
+     {fx(182.62f), fx(-691.87f)}, {fx(177.45f), fx(-656.47f)}, {fx(161.51f), fx(-643.61f)}, {0, 0}},
+};
+
 // cKEN_A10 .gxt string keys (E_KEN_A10.gxt via loadText; ids >= 0x52F are the mission's own strings; < 0x52F E_MAIN).
 enum {
     kObjPrimary   = 0x53d,   // SetPrimaryObjective (GoToApartment)
@@ -130,15 +151,97 @@ private:
     uint32_t carUid_ = 0;     // Kenny's car entity (CheckIfProperCar compares identity, not model)
     uint32_t ling_ = 0;       // the Ling puppet (met at the midtro)
     bool flashHelpShown_ = false;
+    // cMidtro demo cars (see spawnMidtroCars). uid, its driving task, its current waypoint index, and whether it is
+    // still driving its route.
+    uint32_t midtroCars_[3] = {0, 0, 0};
+    VehicleGoTo midtroDriver_[3];
+    int midtroWp_[3] = {0, 0, 0};
+    bool midtroDriving_[3] = {false, false, false};
 
-    // Not ported: cMidtro's scripted takedown-demo cars (StartOffTakeDownBit 0xb1935c: a lead car + two cop cars at
-    // ~188,-860, taken down on screen by TakenDownCar 0xb1a028 at FrameEventCounter ticks 116/180). The staged
-    // location DOES stream in and render in the port (the demo camera scenery is visible), and the cars spawn
-    // correctly -- but the port streams the world in a ~150-unit window around the MOVING cutscene camera, so a car
-    // sitting at a fixed spot is only inside the stream window for the brief moment a demo shot passes near it, and
-    // at the unloaded ground height before then. The real cars avoid this because cMidtro drives them along cRoute
-    // routes that the cameras track (always loaded + framed + grounded). Reproducing that needs cMidtro's cutscene
-    // car-routing AI, a separate subsystem; until then the midtro plays as the camera cutscene over the empty stage.
+    Vehicle* findCar(uint32_t uid) {
+        if (!uid) return nullptr;
+        for (Vehicle& c : g_->cars) if (c.uid == uid) return &c;
+        return nullptr;
+    }
+
+    // cMidtro::StartOffTakeDownBit (0xb1935c): spawn the three demo cars at their route starts and drive them north
+    // along their cRoute waypoints. world.loadAllNow force-loads the stage so they start on real ground; the cars
+    // then stay streamed because the demo cameras track them (the Game streams around seqCamera during a sequence).
+    void spawnMidtroCars() {
+        g_->world.loadAllNow(188.f, -860.f);   // cWorld::ForceLoad the staged location
+        for (int i = 0; i < kMidtroCount; ++i) {
+            midtroCars_[i] = 0;
+            midtroDriving_[i] = false;
+            midtroWp_[i] = 1;   // waypoint 0 is the spawn; drive toward 1 first
+            midtroDriver_[i].clear();
+            const int32_t at[3] = {kMidtroWp[i][0][0], kMidtroWp[i][0][1], 0};
+            const int j = g_->spawnCar(kMidtroModel[i], at, 0, -1);   // SetHeading(0)
+            if (j < 0) continue;
+            Vehicle& c = g_->cars[j];
+            c.keep = true;
+            c.engineOn = true;
+            c.siren = kMidtroSiren[i];   // ActivateRoofLights
+            c.setToPhysics(true);
+            g_->peds.createDriver(*g_, c, kMidtroPed[i], g_->traffic.zoneOrDefault(c.pos[0], c.pos[1], false), 0);
+            midtroCars_[i] = c.uid;
+            midtroDriving_[i] = true;
+            const int32_t goal[3] = {kMidtroWp[i][1][0], kMidtroWp[i][1][1], 0};
+            midtroDriver_[i].setGoTo(goal, kMidtroGoToFlags);
+        }
+    }
+
+    // cRoute::Update per frame: steer each car toward its current waypoint; when within the 5.0 arrival radius, take
+    // the next; the lead finishes its route, the cops are stopped by takedownMidtroCar.
+    void onFrame(Game& game) override {
+        for (int i = 0; i < kMidtroCount; ++i) {
+            if (!midtroDriving_[i]) continue;
+            Vehicle* c = findCar(midtroCars_[i]);
+            if (!c) { midtroDriving_[i] = false; continue; }
+            const int wp = midtroWp_[i];
+            const float dx = (c->pos[0] - kMidtroWp[i][wp][0]) / 4096.f;
+            const float dy = (c->pos[1] - kMidtroWp[i][wp][1]) / 4096.f;
+            if (dx * dx + dy * dy <= 5.0f * 5.0f) {   // cRoute arrival area, radius 5.0
+                if (wp + 1 >= kMidtroN[i]) {          // cRoute::RouteFinished
+                    midtroDriving_[i] = false;
+                    midtroDriver_[i].clear();
+                    continue;
+                }
+                midtroWp_[i] = wp + 1;
+                const int32_t goal[3] = {kMidtroWp[i][wp + 1][0], kMidtroWp[i][wp + 1][1], 0};
+                midtroDriver_[i].setGoTo(goal, kMidtroGoToFlags);
+            }
+            Vehicle::Controls yoke;
+            midtroDriver_[i].process(game, *c, kMidtroSpeed[i], yoke);
+            game.scriptCarControls[c->uid] = yoke;
+        }
+    }
+
+    // cMidtro::TakenDownCar (0xb1a028): stop the cop car's route (the port keeps it alive after a takedown, so the
+    // route must be stopped here or it keeps re-issuing SetGoTo), take it down and eject the driver.
+    void takedownMidtroCar(int i) {
+        if (i < 0 || i >= kMidtroCount || !midtroCars_[i]) return;
+        Vehicle* c = findCar(midtroCars_[i]);
+        if (!c) return;
+        midtroDriving_[i] = false;
+        midtroDriver_[i].clear();
+        g_->scriptCarControls.erase(c->uid);
+        g_->setStop(*c, true);                        // Vehicle::SetStop
+        c->vel[0] = c->vel[1] = c->vel[2] = 0;        // SetSpeed(0)
+        c->takenDown = true;                           // ForceTakeDown (mark + credit, no destroy)
+        g_->peds.releaseOccupants(*g_, *c, false);    // AllOccupantsLeave: eject the driver
+    }
+
+    void cleanupMidtroCars() {
+        for (int i = 0; i < kMidtroCount; ++i) {
+            if (!midtroCars_[i]) continue;
+            midtroDriving_[i] = false;
+            midtroDriver_[i].clear();
+            g_->scriptCarControls.erase(midtroCars_[i]);
+            for (int j = 0; j < (int)g_->cars.size(); ++j)
+                if (g_->cars[j].uid == midtroCars_[i]) { g_->removeCar(j); break; }
+            midtroCars_[i] = 0;
+        }
+    }
 
     void missionHelp(int id, unsigned frames) {   // cContextHelp::DisplayMissionHelpKey(id, true, frames, true)
         g_->contextHelp.displayMissionHelpKey(*g_, id < 0x52F ? g_->mainText(id) : text(id), true, frames, true);
@@ -199,12 +302,15 @@ private:
             // its three camera shots while the FrameEventCounter takes the two cop cars down on screen (cop1 @116,
             // cop2 @180 ticks; SFX 624 @100/168 not ported). After the shots: clear the cars and start the
             // interactive lose-the-cops phase. (Each shot self-degrades if its .seq is absent.)
-            // The cops-tutorial midtro cutscene: Takedown0 meets Ling at her spot; Takedown2/Takedown3 are the
-            // takedown-demo camera moves (over the staged location, which streams in). The demo's scripted cars are a
-            // documented boundary (see the member note) -- they need cMidtro's car-routing AI. Then lose-the-cops.
-            playSeq(kSeqMidtro0, [this] {
-                playSeq(kSeqMidtro2, [this] {
-                    playSeq(kSeqMidtro3, [this] { loseCops(); });
+            // The cops-tutorial midtro: Takedown0 meets Ling at her spot; then spawn + drive the demo cars and play
+            // the takedown-demo shots Takedown2/Takedown3 while the two cop cars are taken down on screen (ticks
+            // 116/180); clear the cars, then the interactive lose-the-cops phase.
+            playSeq(kSeqMidtro0, [this] {              // meet Ling
+                spawnMidtroCars();
+                wait(116, [this] { takedownMidtroCar(1); });   // FrameEventCounter 0x74
+                wait(180, [this] { takedownMidtroCar(2); });   // FrameEventCounter 0xb4
+                playSeq(kSeqMidtro2, [this] {          // takedown-demo camera shots film the driving cars
+                    playSeq(kSeqMidtro3, [this] { cleanupMidtroCars(); loseCops(); });
                 });
             });
         });
@@ -240,6 +346,7 @@ private:
     void cleanup() {
         for (int id : {kKennyCarBlip, kLingBlip, kApartmentBlip}) g_->removeBlip(id);
         if (ling_) { g_->peds.removePuppet(*g_, ling_); ling_ = 0; }
+        cleanupMidtroCars();
         g_->gps.clearScripted(true);
         g_->seqCamera.active = false;
         // The wanted cap/level are restored to their defaults by actStructure between missions.
