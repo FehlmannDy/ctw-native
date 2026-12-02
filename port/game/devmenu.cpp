@@ -323,10 +323,11 @@ void DevMenu::build(Game& g) {
         });
         break;
     }
-    case 7: {   // Minigames+ (dev): run each ported minigame's LOGIC to completion. No visuals (render not ported) -
-                // these drive the state machine and report the outcome, proving the ported code runs in the build.
+    case 7: {   // Minigames+ (dev): the "(play ...)" entries open the real on-screen minigame over the world (drag/flick
+                // with the mouse, Esc to close); the remaining entries drive a minigame's headless LOGIC to completion
+                // and report the outcome, proving the ported state machine runs in the build.
         Row note;
-        note.label = "Logic only - no on-screen minigame (sprites/UI are unported hooks)";
+        note.label = "(play ...) = on-screen minigame; others = headless logic probe";
         rows_.push_back(std::move(note));
 
         action("Safe-cracking (play - drag the dial, Esc to close)", [this, &g] { open_ = false; g.startSafeCrack(); });
