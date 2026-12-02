@@ -77,11 +77,11 @@ bool BombDisposalView::currentScrewAnchor(float& x, float& y) const {
 
 int BombDisposalView::pickWire(float cx, float cy) const {
     int best = -1;
-    float bestD2 = kWirePickRadius * kWirePickRadius;
-    for (int i = 0; i < BombDisposal::kWireCount; ++i) {
+    float bestD2 = kWirePickRadius * kWirePickRadius;   // exclusive bound: the wires are 2*radius apart, so a click
+    for (int i = 0; i < BombDisposal::kWireCount; ++i) {  // exactly on the midpoint (radius from both) selects neither
         const float dx = cx - kWireX[i], dy = cy - kWireY;
         const float d2 = dx * dx + dy * dy;
-        if (d2 <= bestD2) { bestD2 = d2; best = i; }
+        if (d2 < bestD2) { bestD2 = d2; best = i; }
     }
     return best;
 }
