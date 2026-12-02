@@ -352,6 +352,11 @@ class GameBinary:
         # cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
         return b'CTWVEH01' + self.read(0x4870ec, 54) + self.read(0x487122, 108)
 
+    def dealers(self):
+        # cAmbDealerHandler::Init's static street-dealer position table (0x488504): 81 dealers, each {x, y, z}
+        # as Q20.12 int32 (z stored as 0). The port shows one map blip per dealer (see dealermap.cpp).
+        return b'CTWDLR01' + self.read(0x488504, 81 * 12)
+
     def driving(self):
         # gDrivingProps: 103 vehicles, five {acceleration, deceleration} byte pairs each.
         return (b'CTWDRIV4' + self.symbol_data('gDrivingProps', 1030) +
@@ -437,4 +442,4 @@ def extract_tables(binary):
             'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors(),
             'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages(),
             'vehicle_tables.bin': game.vehicles(), 'chainsaw_tables.bin': game.chainsaw(),
-            'dumpster_tables.bin': game.dumpsters()}
+            'dumpster_tables.bin': game.dumpsters(), 'dealer_tables.bin': game.dealers()}

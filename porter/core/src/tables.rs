@@ -636,6 +636,14 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    pub fn dealers(&self) -> Result<Vec<u8>, TableError> {
+        // cAmbDealerHandler::Init's static street-dealer position table (0x488504): 81 dealers, each {x, y, z}
+        // as Q20.12 int32 (z stored as 0). The port shows one map blip per dealer (see dealermap.cpp).
+        let mut out = b"CTWDLR01".to_vec();
+        out.extend(self.read(0x488504, 81 * 12)?);
+        Ok(out)
+    }
+
     pub fn driving(&self) -> Result<Vec<u8>, TableError> {
         // gDrivingProps: 103 vehicles, five acceleration/deceleration byte pairs each.
         let mut out = b"CTWDRIV4".to_vec();
@@ -866,6 +874,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("garage_tables.bin", game.garages()?),
         ("gps_tables.bin", game.gps()?),
         ("vehicle_tables.bin", game.vehicles()?),
+        ("dealer_tables.bin", game.dealers()?),
         ("chainsaw_tables.bin", game.chainsaw()?),
         ("dumpster_tables.bin", game.dumpsters()?),
     ])

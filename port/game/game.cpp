@@ -78,6 +78,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
     if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
+    if (!dealerMap_.load(dataDir)) fprintf(stderr, "dealer_tables.bin missing or invalid: no dealer map blips (run scripts/setup_game.py)\n");
     if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
     Gps::GenerateWorldPolyVerts();   // cRadar::StartupFromPDA -> cGPS::Init
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");

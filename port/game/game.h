@@ -35,6 +35,7 @@
 #include "wanted.h"
 #include "pdaemail.h"   // pdaemail::Email (the PDA inbox record) + the hosted EmailApp
 #include "dealer.h"     // ctw::DrugMarket: the port of cStockMarket / cTradeManager::DoTrade, driven by the trade app
+#include "dealermap.h"  // DealerMap: the 81 street dealers' positions + map blips (cAmbDealerHandler::Init)
 #include "deathscreen.h"
 #include "weapons.h"
 #include "particles.h"
@@ -417,6 +418,7 @@ public:
     std::u16string emailBody(uint16_t sender, uint16_t bodyId) const; // per-sender body GXT file, index = bodyId - 0x52f
     void sendEmail(uint16_t sender, uint16_t subject, uint16_t body, bool important);  // PDAImpl::SendEmail/AddEmailData
     ctw::DrugMarket& drugMarket() { return drugMarket_; }   // the drug economy, for the PDA trade app / dealers / tests
+    DealerMap& dealerMap() { return dealerMap_; }           // the street dealers' map presence (blips)
     // ScriptPlayer::HasDeathArrestBeenExecuted: wasted or busted until the death watcher is done
     bool deathArrestExecuted() const { return deathTimer_ >= 0; }
     // WorldImpl::CreateDynamicProp for scripts: a prop model (ePropModel = the prop definition) placed by the
@@ -552,6 +554,7 @@ private:
     std::vector<std::vector<std::u16string>> emailBodies_;  // the EmXxx body files (order = kEmailBodyFiles in cutscene.cpp)
     std::vector<pdaemail::Email> emails_;    // the PDA inbox (the save-game email array the port owns; sendEmail appends)
     ctw::DrugMarket drugMarket_;             // the drug economy: the 6 commodities (cStockMarket::AddCommodityItems), driven by the PDA trade app
+    DealerMap dealerMap_;                    // the 81 street dealers' positions + map blips (cAmbDealerHandler::Init)
     int drugMarketTick_ = 0;                 // cStockMarket::Update's self-rearming timer (60 sim frames; see tick())
     UiText uiText_;                          // e_stats.gxt: the PDA Stats labels (StatsText, id >= 0x52E)
     int32_t deathEye_[3] = {}, restartFallback_[3] = {};
