@@ -131,13 +131,14 @@ private:
     uint32_t ling_ = 0;       // the Ling puppet (met at the midtro)
     bool flashHelpShown_ = false;
 
-    // Not ported: cMidtro's scripted takedown-demo cars (StartOffTakeDownBit 0xb1935c spawns a lead car + two cop
-    // cars, driven north and taken down on screen by TakenDownCar 0xb1a028 at FrameEventCounter ticks 116/180). The
-    // demo is filmed on a staged location (~188,-860) that the port's mission layer does not load into the world:
-    // cars spawn there fine but land in an unstreamed void (collision returns no ground, rest z = 0.3), so they are
-    // not framed. Reproducing the demo needs the cutscene-stage loading/streaming, a separate engine system; the
-    // midtro therefore plays as the camera cutscene only (Takedown0 meets Ling, Takedown2/Takedown3 are the camera
-    // moves over the empty stage).
+    // Not ported: cMidtro's scripted takedown-demo cars (StartOffTakeDownBit 0xb1935c: a lead car + two cop cars at
+    // ~188,-860, taken down on screen by TakenDownCar 0xb1a028 at FrameEventCounter ticks 116/180). The staged
+    // location DOES stream in and render in the port (the demo camera scenery is visible), and the cars spawn
+    // correctly -- but the port streams the world in a ~150-unit window around the MOVING cutscene camera, so a car
+    // sitting at a fixed spot is only inside the stream window for the brief moment a demo shot passes near it, and
+    // at the unloaded ground height before then. The real cars avoid this because cMidtro drives them along cRoute
+    // routes that the cameras track (always loaded + framed + grounded). Reproducing that needs cMidtro's cutscene
+    // car-routing AI, a separate subsystem; until then the midtro plays as the camera cutscene over the empty stage.
 
     void missionHelp(int id, unsigned frames) {   // cContextHelp::DisplayMissionHelpKey(id, true, frames, true)
         g_->contextHelp.displayMissionHelpKey(*g_, id < 0x52F ? g_->mainText(id) : text(id), true, frames, true);
@@ -198,10 +199,9 @@ private:
             // its three camera shots while the FrameEventCounter takes the two cop cars down on screen (cop1 @116,
             // cop2 @180 ticks; SFX 624 @100/168 not ported). After the shots: clear the cars and start the
             // interactive lose-the-cops phase. (Each shot self-degrades if its .seq is absent.)
-            // The cops-tutorial midtro cutscene (camera only): Takedown0 meets Ling at her spot; Takedown2/Takedown3
-            // are the takedown-demo camera moves. The demo's scripted cars are a documented boundary (see the member
-            // note above) -- the staged location they are filmed at is not loaded by the port, so the shots play over
-            // the empty stage. Then the interactive lose-the-cops phase begins.
+            // The cops-tutorial midtro cutscene: Takedown0 meets Ling at her spot; Takedown2/Takedown3 are the
+            // takedown-demo camera moves (over the staged location, which streams in). The demo's scripted cars are a
+            // documented boundary (see the member note) -- they need cMidtro's car-routing AI. Then lose-the-cops.
             playSeq(kSeqMidtro0, [this] {
                 playSeq(kSeqMidtro2, [this] {
                     playSeq(kSeqMidtro3, [this] { loseCops(); });

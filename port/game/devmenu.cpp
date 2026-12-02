@@ -103,6 +103,11 @@ void DevMenu::build(Game& g) {
             g.hudText.deleteQueue();
             status_ = "Mission stopped.";
         });
+        action("Set 2-star wanted (cop-chase test)", [this, &g] {
+            g.wanted.setMaxLevel(2);
+            g.wanted.scriptSetLevel(2, false, true, false);   // ScriptPlayer::SetWantedLevel(2)
+            status_ = "Wanted level set to 2.";
+        });
         action("Send test emails (PDA inbox)", [this, &g] {
             // Dev tool: push the real traced SendEmail triples so the Email app can be seen populated. These are the
             // exact (sender, subject, body) the early missions send (cKEN_A03 dealer-tip, cXIN_01, cHES_A04); real GXT
