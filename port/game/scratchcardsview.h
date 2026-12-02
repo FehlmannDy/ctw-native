@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 class ScratchCardsView {
 public:
@@ -66,12 +67,16 @@ private:
     bool resultFired_ = false;
     bool dragging_ = false;
 
-    // One scratch mask over the whole card coating patch (not per-panel): true == still covered by silver.
-    static constexpr int kScratchW = 96, kScratchH = 80;
-    bool scratchMask_[kScratchW * kScratchH];
-    // Map a design-space point / the active card's coating region to mask cells, and a mask cell back to design space.
-    void regionRect(float& rx, float& ry, float& rw, float& rh) const;
-    bool boxRevealedByMask(int box) const;   // >= 40% of the box's window scratched
+    // The real scratch coating: the per-card SC_scratch_area*.raw themed cover (256x256 RGBA8888, alpha = the scratch
+    // shape), loaded verbatim from rom.wad. The finger clears its alpha; the prize symbols sit underneath and emerge.
+    static constexpr int kCoatDim = 256;
+    std::vector<uint8_t> coatTpl_[4];       // pristine templates: burger / lotto / ammo / rich (each 256*256*4 or empty)
+    std::vector<uint8_t> coat_;             // the active card's coating, eroded in place
+    mutable unsigned coatTex_ = 0;          // GL texture mirroring coat_ (re-uploaded when dirty)
+    mutable bool coatDirty_ = false;
+    bool coatOk_ = false;
+    int coatOX_ = 0, coatOY_ = 0;           // design-space top-left of the active 256x256 coating
+    bool boxRevealedByMask(int box) const;  // >= 40% of the box's coating window scratched away
 
     SpriteSet sprites_;
     unsigned sheet_ = 0;

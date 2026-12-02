@@ -66,17 +66,20 @@ constexpr Pt kBoxTex[scratchcards::kLevels][scratchcards::kBoxes] = {
 };
 constexpr float kPanelHalf = 30.f;   // design-space half-size of a panel cell (symbol ~48-60px, reveal window ~32)
 
-// The silver coating is ONE patch over the whole card scratch area (as in the original: a single 256x256 cBgManager
-// bitmap you erode), not per-panel. Region per level in DESIGN space {x,y,w,h} = the measured grey-blob bounding box
-// (ticket-texture bbox + (272,224)); each sits inside the binary 256x256 coating rect (coatX/coatY above). The player
-// scratches this one patch; a panel reveals (for win counting) once >=40% of ITS window is scratched.
-constexpr float kRegion[scratchcards::kLevels][4] = {
-    {483.f, 250.f, 232.f, 221.f},   // L0 Burger Shot
-    {493.f, 286.f, 230.f, 196.f},   // L1 Liberty City Lotto (the six-disc pyramid bbox)
-    {499.f, 252.f, 232.f, 221.f},   // L2 Wigwam Burger
-    {520.f, 297.f, 198.f, 191.f},   // L3 Ammu-Nation
-    {486.f, 281.f, 229.f, 228.f},   // L4 I'm Rich
+// The scratch coating is ONE 256x256 cBgManager bitmap (handle 1) loaded VERBATIM from a per-card themed cover asset
+// SC_scratch_area*.raw in rom.wad (cBmpBg::cBmpBg 0x6c62e0: cFileManager::Load -> memcpy into the RGBA8888 pixel
+// buffer; the never-taken name==NULL branch is the only solid fill). Its alpha IS the scratch shape (burger / six
+// coins / revolver cylinder / cash stack), so it is NOT a rectangle. The finger clears alpha under a 42px brush
+// (OnDrag 0x822438 -> BmpDrawLine brush 0x2a, colour 0); coverage is read from that alpha (CheckCard 40%). The RGB is
+// the cover's own art, drawn on top of the prize symbols until scratched away.
+// Per-card asset, from the 0xd73e30 pointer table (dynamic relocs resolved): Burger & Wigwam share the generic
+// SC_scratch_area.raw; Lotto/Ammu/Rich have their own. 4 distinct templates, indexed by level via kCoatTpl.
+constexpr const char* kCoatAsset[4] = {
+    "SC_scratch_area.raw", "SC_scratch_area_lotto.raw", "SC_scratch_area_ammo.raw", "SC_scratch_area_rich.raw",
 };
+constexpr int kCoatTpl[scratchcards::kLevels] = {0, 1, 0, 2, 3};
+constexpr int kCoatBrush = 21;   // half of the 0x2a=42px brush, in coating texels (1 texel == 1 design unit)
+constexpr int kCoatAlphaKey = 40;   // a coating pixel counts as "covered" while its alpha stays above this
 }  // namespace
 
 bool ScratchCardsView::load(const std::string& dataDir) {
@@ -85,12 +88,22 @@ bool ScratchCardsView::load(const std::string& dataDir) {
     sheet_ = 0;
     std::vector<uint8_t> directory, slots, defs;
     GameFs fs;
+    const bool fsOk = fs.open(dataDir);
     if (Assets_Pak().read(0, directory) && directory.size() >= 24 * 2 &&
-        Assets_Pak().read(tableEntry(directory, 23), slots) && fs.open(dataDir) &&
+        Assets_Pak().read(tableEntry(directory, 23), slots) && fsOk &&
         fs.read("SS_ScratchCard.bin", defs) && sprites_.parse(defs) && !sprites_.sprites().empty()) {
         const int sheet = tableEntry(slots, sprites_.sprites()[0].sheetSlot + 1);
         sheet_ = Assets_Texture(sheet);
         sheetOk_ = sheet_ != 0 && Assets_TextureSize(sheet, &sheetW_, &sheetH_);
+    }
+    // The four themed coating covers (SC_scratch_area*.raw), 256x256 RGBA8888 verbatim. Kept pristine; start() copies
+    // the right one into coat_. If rom.wad lacks one, that template stays empty and the card falls back to geometry.
+    if (fsOk) {
+        const size_t need = (size_t)kCoatDim * kCoatDim * 4;
+        for (int i = 0; i < 4; ++i) {
+            std::vector<uint8_t> raw;
+            if (fs.read(kCoatAsset[i], raw) && raw.size() == need) coatTpl_[i] = std::move(raw);
+        }
     }
     return sheetOk_;
 }
@@ -98,7 +111,16 @@ bool ScratchCardsView::load(const std::string& dataDir) {
 void ScratchCardsView::start(int level, const scratchcards::Rng& rng, scratchcards::SaveState& save) {
     scratchcards::ScratchCards::buy(level, takeMoney, addSpent);   // Process state 2 charge
     game_.setupCard(level, rng, save);
-    for (int i = 0; i < kScratchW * kScratchH; ++i) scratchMask_[i] = true;   // one coating patch, fully covered
+    // Lay the card's themed coating cover fresh over the symbols (fully opaque where the asset is).
+    const int L = (level >= 0 && level < scratchcards::kLevels) ? level : 0;
+    const int tpl = kCoatTpl[L];
+    coatOk_ = !coatTpl_[tpl].empty();
+    if (coatOk_) {
+        coat_ = coatTpl_[tpl];
+        coatOX_ = kCoatX[L];
+        coatOY_ = kCoatY[L];
+        coatDirty_ = true;
+    }
     active_ = true;
     resultFired_ = false;
     dragging_ = false;
@@ -120,40 +142,43 @@ void ScratchCardsView::toApp(int x, int y, int W, int H, float& ax, float& ay) c
     ay = H > 0 ? y * 768.f / H : 0.f;
 }
 
-void ScratchCardsView::regionRect(float& rx, float& ry, float& rw, float& rh) const {
-    const int lvl = game_.level();
-    const int L = (lvl >= 0 && lvl < scratchcards::kLevels) ? lvl : 0;
-    rx = kRegion[L][0]; ry = kRegion[L][1]; rw = kRegion[L][2]; rh = kRegion[L][3];
-}
-
-// cScratchCardApp::CheckCard (0x820e70): a panel is revealed once >= 40% of its window is scratched. Here the window
-// is the panel's design cell, sampled against the one global coating mask (CalculatePercentageRemoved over the patch).
+// cScratchCardApp::CheckCard (0x820d10, cmp #0x28): a panel is revealed once >= 40% of the coating that originally
+// covered its window has had its alpha cleared. We measure against the pristine template so a shaped cover (e.g. a
+// round coin with transparent corners) still reaches 100% when fully scratched.
 bool ScratchCardsView::boxRevealedByMask(int box) const {
+    if (!coatOk_) return false;
+    const int L = kCoatTpl[(game_.level() >= 0 && game_.level() < scratchcards::kLevels) ? game_.level() : 0];
+    const std::vector<uint8_t>& tpl = coatTpl_[L];
     int px, py, pw, ph; panelRect(box, px, py, pw, ph);
-    float rx, ry, rw, rh; regionRect(rx, ry, rw, rh);
-    int covered = 0, total = 0;
-    for (int my = 0; my < kScratchH; ++my)
-        for (int mx = 0; mx < kScratchW; ++mx) {
-            const float dxp = rx + (mx + 0.5f) * rw / kScratchW;
-            const float dyp = ry + (my + 0.5f) * rh / kScratchH;
-            if (dxp < px || dyp < py || dxp >= px + pw || dyp >= py + ph) continue;
-            ++total;
-            if (scratchMask_[my * kScratchW + mx]) ++covered;
+    int origCovered = 0, removed = 0;
+    for (int dy = 0; dy < ph; ++dy)
+        for (int dx = 0; dx < pw; ++dx) {
+            const int tx = (px + dx) - coatOX_, ty = (py + dy) - coatOY_;
+            if (tx < 0 || ty < 0 || tx >= kCoatDim || ty >= kCoatDim) continue;
+            const size_t a = ((size_t)ty * kCoatDim + tx) * 4 + 3;
+            if (tpl[a] <= kCoatAlphaKey) continue;          // not part of the cover here
+            ++origCovered;
+            if (coat_[a] <= kCoatAlphaKey) ++removed;        // scratched away
         }
-    if (total == 0) return false;
-    return (total - covered) * 100 / total >= scratchcards::kRevealThreshold;
+    if (origCovered == 0) return false;
+    return removed * 100 / origCovered >= scratchcards::kRevealThreshold;
 }
 
 void ScratchCardsView::scratchAt(float ax, float ay) {
-    float rx, ry, rw, rh; regionRect(rx, ry, rw, rh);
-    if (ax < rx || ay < ry || ax >= rx + rw || ay >= ry + rh) return;   // only the one coating patch is scratchable
-    const int cx = (int)((ax - rx) / rw * kScratchW);
-    const int cy = (int)((ay - ry) / rh * kScratchH);
-    for (int dy = -2; dy <= 2; ++dy)   // the finger clears a brush of coating cells
-        for (int dx = -2; dx <= 2; ++dx) {
-            const int mx = cx + dx, my = cy + dy;
-            if (mx >= 0 && mx < kScratchW && my >= 0 && my < kScratchH) scratchMask_[my * kScratchW + mx] = false;
+    if (!coatOk_) return;
+    const int cx = (int)ax - coatOX_, cy = (int)ay - coatOY_;   // finger position in coating texels (1 texel = 1 design)
+    // Clear the coating alpha (RGBA -> 0) under the 42px (0x2a) brush, as OnDrag's BmpDrawLine does with colour 0.
+    bool touched = false;
+    for (int dy = -kCoatBrush; dy <= kCoatBrush; ++dy)
+        for (int dx = -kCoatBrush; dx <= kCoatBrush; ++dx) {
+            if (dx * dx + dy * dy > kCoatBrush * kCoatBrush) continue;   // round brush
+            const int tx = cx + dx, ty = cy + dy;
+            if (tx < 0 || ty < 0 || tx >= kCoatDim || ty >= kCoatDim) continue;
+            uint8_t* p = &coat_[((size_t)ty * kCoatDim + tx) * 4];
+            if (p[3] != 0) { p[0] = p[1] = p[2] = p[3] = 0; touched = true; }
         }
+    if (!touched) return;
+    coatDirty_ = true;
     // Re-evaluate each still-covered panel; reveal at >=40%, then re-check the card for a win/lose result.
     for (int b = 0; b < scratchcards::kBoxes; ++b) {
         if (game_.revealed(b) || !boxRevealedByMask(b)) continue;
@@ -240,8 +265,8 @@ void ScratchCardsView::render(int W, int H) const {
         Hud_Rect(kCardX * kx, kCardY * ky, kCardSrc[2] * kx, kCardSrc[3] * ky, 0x2C3850FFu);   // geometry fallback
 
     // Each panel's prize symbol goes down FIRST, under the coating (SS_ScratchCard sprite whose index IS the symbol
-    // value -- identity map, PlaceGridSprites 0x8239c4). Covered panels stay hidden behind the silver; as the player
-    // scratches, the symbol shows through the holes, exactly as on the real card.
+    // value -- identity map, PlaceGridSprites 0x8239c4). The themed cover hides them until the player scratches it off,
+    // and the symbol then shows through the cleared alpha, exactly as on the real card.
     for (int b = 0; b < scratchcards::kBoxes; ++b) {
         int px, py, pw, ph; panelRect(b, px, py, pw, ph);
         if (sheetOk_)
@@ -252,33 +277,41 @@ void ScratchCardsView::render(int W, int H) const {
         }
     }
 
-    // ONE silver scratch-off coating over the whole card area (as in the original: a single cBgManager bitmap you
-    // erode, not six patches), drawn on TOP of the symbols with the scratched cells left out. A panel that has crossed
-    // the 40% reveal threshold is cleared completely so its symbol reads cleanly.
-    {
-        float rx, ry, rw, rh; regionRect(rx, ry, rw, rh);
-        const float cw = rw / kScratchW, chh = rh / kScratchH;
-        for (int my = 0; my < kScratchH; ++my)
-            for (int mx = 0; mx < kScratchW; ++mx) {
-                if (!scratchMask_[my * kScratchW + mx]) continue;               // scratched hole
-                const float dxp = rx + mx * cw, dyp = ry + my * chh;
-                const float ccx = dxp + cw * 0.5f, ccy = dyp + chh * 0.5f;      // cell centre in design space
-                bool inRevealed = false;
-                for (int b = 0; b < scratchcards::kBoxes && !inRevealed; ++b) {
-                    if (!game_.revealed(b)) continue;
-                    int px, py, pw, ph; panelRect(b, px, py, pw, ph);
-                    if (ccx >= px && ccy >= py && ccx < px + pw && ccy < py + ph) inRevealed = true;
-                }
-                if (inRevealed) continue;                                       // finished panel: fully uncovered
-                Hud_Rect(dxp * kx, dyp * ky, cw * kx + 1, chh * ky + 1, 0xC2C6CEFFu);
-            }
+    // The real themed coating (handle-1 cBmpBg, SC_scratch_area*.raw) drawn on TOP of the symbols at (coatX,coatY),
+    // 256x256, 1:1 in design space. Its own RGBA is the cover art; scratched texels have alpha 0, so the symbols below
+    // show through. coat_ is re-uploaded only when it changed.
+    if (coatOk_ && !coat_.empty()) {
+        if (!coatTex_) {
+            glGenTextures(1, &coatTex_);
+            glBindTexture(GL_TEXTURE_2D, coatTex_);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            coatDirty_ = true;
+        }
+        glBindTexture(GL_TEXTURE_2D, coatTex_);
+        if (coatDirty_) {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kCoatDim, kCoatDim, 0, GL_RGBA, GL_UNSIGNED_BYTE, coat_.data());
+            coatDirty_ = false;
+        }
+        const float dx = (float)coatOX_, dy = (float)coatOY_, d = (float)kCoatDim;
+        glEnable(GL_TEXTURE_2D);
+        glColor4f(1.f, 1.f, 1.f, 1.f);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0.f, 0.f); glVertex2f(dx * kx, dy * ky);
+        glTexCoord2f(1.f, 0.f); glVertex2f((dx + d) * kx, dy * ky);
+        glTexCoord2f(1.f, 1.f); glVertex2f((dx + d) * kx, (dy + d) * ky);
+        glTexCoord2f(0.f, 1.f); glVertex2f(dx * kx, (dy + d) * ky);
+        glEnd();
+        glDisable(GL_TEXTURE_2D);
     }
 
     // Win/lose/instruction caption. The real screen uses the SCARDS GXT (help string id 2 / lose id 1); kept as plain
     // text until GXT app-text is wired here.
     const State st = game_.state();
     const char* label = st == State::Won ? "WINNER!" :
-                        st == State::Lost ? "No win - try another card" : "Scratch the silver coating";
+                        st == State::Lost ? "No win - try another card" : "Scratch to reveal the symbols";
     Hud_Text(kCardX * kx, (kCardY + kCardSrc[3] + 14.f) * ky, 1.2f, 0xFFFFFFFFu, label);
     if (st == State::Won) {
         const scratchcards::Prize pr = game_.awardPrize();
