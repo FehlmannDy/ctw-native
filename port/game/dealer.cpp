@@ -28,7 +28,26 @@ int DrugMarket::addCommodity(uint16_t textTagId, DrugTier tier, int standardPric
 }
 
 // cStockMarket::Update (0x00cf009c) -- one price-fluctuation pass.
+// PDAImpl::SetStandardPrice (0x00d46f80): pin a commodity's current price. No band clamp -- the script may set a
+// price outside the tier band (cKEN_A03 sets Acid to 25, below the Mid 150..500 band).
+void DrugMarket::setStandardPrice(int idx, int price) {
+    if (idx < 0 || idx >= static_cast<int>(market_.size()))
+        return;
+    market_[idx].standardPrice = price;
+}
+
+// PDAImpl::RemoveCommodityFrom{Player,Stash}Inventory: empty a held slot; no money moves.
+void DrugMarket::clearHeld(int idx) {
+    if (idx < 0 || idx >= kMaxCommodities)
+        return;
+    heldTotal_ = static_cast<uint16_t>(heldTotal_ - inventory_[idx].quantity);
+    inventory_[idx].quantity = 0;
+    inventory_[idx].totalPaid = 0;
+}
+
 void DrugMarket::updatePrices(const RandomIntFn& rnd) {
+    if (frozen_)                 // WorldImpl::FreezeStockMarket(1): prices are pinned; skip the fluctuation pass.
+        return;
     // cStockMarket::Update price walk. Once per market tick a 1-in-101 roll (0xcf02c4: RandomInt(0,100)==0) does a
     // GLOBAL small walk -- every commodity is nudged by RandomInt(-5,5) (0xcf043c); otherwise (the common case) each
     // commodity independently has a 1-in-11 chance (0xcf0328: RandomInt(0,10)==0) of a tier-sized step

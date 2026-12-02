@@ -123,6 +123,20 @@ public:
     // adds quantity to the slot with a unitPrice cost basis. Returns false (nothing added) if the caps would break.
     bool addStock(int idx, uint16_t quantity, int unitPrice);
 
+    // WorldImpl::FreezeStockMarket (0x00d4a3d0): while frozen, updatePrices is a no-op so a mission can pin prices
+    // (cKEN_A03::Init freezes the market after setting the Acid price). Unfreeze (false) restores normal fluctuation.
+    void freezeMarket(bool frozen) { frozen_ = frozen; }
+    bool marketFrozen() const { return frozen_; }
+
+    // PDAImpl::SetStandardPrice (0x00d46f80): pin a commodity's current price. The setter does not band-clamp (the
+    // mission can push a price outside the tier band, e.g. cKEN_A03 sets Acid to 25, below the Mid band); the trade
+    // screen reads this standardPrice directly.
+    void setStandardPrice(int idx, int price);
+
+    // PDAImpl::RemoveCommodityFrom{Player,Stash}Inventory: empty a held slot (cKEN_A03::Init clears the deal drugs
+    // before seeding the Acid stash). No wallet effect; adjusts the held total.
+    void clearHeld(int idx);
+
     // Held quantity / total units, for the trade UI and tests.
     uint16_t quantityOf(int idx) const;
     uint16_t heldTotal() const { return heldTotal_; }
@@ -151,6 +165,7 @@ private:
     std::vector<Commodity> market_;
     InventorySlot inventory_[kMaxCommodities];
     uint16_t heldTotal_ = 0;
+    bool frozen_ = false;   // WorldImpl::FreezeStockMarket: updatePrices skips while set
 };
 
 } // namespace ctw

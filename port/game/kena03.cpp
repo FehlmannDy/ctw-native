@@ -5,8 +5,10 @@
 // kena03::cKEN_A03, the Kenny Lee first drug-deal mission. Ground truth from the Android ARM64 libGame.so
 // (cKEN_A03::Init 0x00acbc70, InitMissionText "KEN_A03" @0x477897). The mission is a multi-deal loop keyed on
 // dealIndex (object +0x13cc, 0 at the first deal). This port implements the FIRST deal (dealIndex 0) end-to-end:
-//   Init (0x00acbc70): InitMissionText; SetWantedMultiplier(10); SetMaxWantedLevel(1);
-//     SetAmbientCopPercentageMultiplier(0); seed the stash (AddCommodityToStash commodity 0x44e = Acid).
+//   Init (0x00acbc70, verified): InitMissionText; SetWantedMultiplier(10); SetMaxWantedLevel(1);
+//     SetAmbientCopPercentageMultiplier(0); SuppressContextHelp(1); clear the deal drugs from player + stash
+//     (RemoveCommodityFrom{Player,Stash}Inventory 0x448/0x44a/0x44c/0x44e); AddCommodityToStashInventory(0x44e, 5,
+//     0x14=20); SetStandardPrice(0x44e, 0x19=25); FreezeStockMarket(1).
 //   SetupDrugDeal (0x00ace68c) -> GoToDeal: cMissionDealer::CreateDealer (0x00ace884) spawns the dealer --
 //     WorldImpl::CreatePed(ePedType 7, 0) at deal-location table[0] (0x004963c0 = 211.0, 466.0, 0), heading 0;
 //     cMissionDealer::SetDealerBlip (0x00ace280) AddBlip rep 4 + SetBlipSprite 0x17 + ChangeBlipStyle(9,..) and a
@@ -20,16 +22,21 @@
 //   CheckWhetherTradingDone (0x00acf9f8): GetPlayerInventoryCommodityInfo(0x44e); when the held quantity hits 0 the
 //     first deal is complete -> DoMidtro1 (0x00acfc7c).
 //
+// The full mission after the first deal is now traced (DoMidtro1 security-camera cutscene -> MidtroFinished
+// [SetMaxWantedLevel(6), dealIndex=1] -> Kenny's email -> the SECOND deal [Coke 0x452] -> DoMidtro2 cop AMBUSH ->
+// drive to the safehouse and stash the Coke -> Passed), but several of its pieces need port systems that do not exist
+// yet, so this port stops at the DoMidtro1 boundary rather than fake them.
+//
 // NOT PORTED (boundaries, documented -- not faked):
-//   - DoMidtro1 (0x00acfc7c) and the midtro-1 cutscene chain, the COP AMBUSH it spawns, MidtroFinished (0x00ad0b18,
-//     sets dealIndex=1 + SetMaxWantedLevel(6)), the SECOND deal (Coke 0x452 via AddTradeCommodity), Kenny's email,
-//     and the mission PASS + its save slot -- a larger chain (the cMidtro states + the ambush spawn) not yet traced.
-//     The first deal stops at the DoMidtro1 boundary.
+//   - DoMidtro1 (0x00acfc7c) onward: the Midtro1a.seq security-camera cutscene + MidtroFinished; the SECOND deal needs
+//     the dealer-offer trade mode (cTradeManager::AddTradeCommodity / GetTradeCommodityInfo -- a dealer offering a
+//     fixed stock at a set price), which the port's market-only trade app does not implement; the DoMidtro2 ambush
+//     needs cMissionCop (scripted cop cars with armed cop peds that attack); and the finish needs the safehouse
+//     drug-stash mechanic. Each is more than this task; the first deal ends at firstDealDone.
 //   - The exact dealer model behind WorldImpl::CreatePed(7,0) (chosen inside CreatePed; not traced) -- a generic male
 //     puppet stands in at the right spot.
-//   - SetAmbientCopPercentageMultiplier(0) (no port API). The SetPrimaryObjective/DisplayObjective text for "go to the
-//     dealer" (its GXT id is not yet confirmed; the GPS route + bag blip + the 0x164 prompt guide the player).
-//   - The exact Init stash quantity (AddCommodityToStash); seeded at a plausible 5 until traced.
+//   - SetAmbientCopPercentageMultiplier(0) and SuppressContextHelp(1) (no port API). The "go to the dealer" objective
+//     GXT (the GPS route + bag blip + the 0x164 prompt guide the player instead).
 #include "mission.h"
 #include "game.h"
 #include "dealer.h"   // DrugMarket::addStock / quantityOf: the stash seed + the sell-off completion check
@@ -48,9 +55,10 @@ constexpr int kKenA03Id = 0x3B3;
 // Deal-location table @0x004963c0 (4 x {x,y,z} Q20.12, z=0); the first deal uses entry [0].
 const int32_t kDeal0[3] = {fx(211.0f), fx(466.0f), 0};
 
-constexpr int kAcid          = 3;     // commodity 0x44e = Acid = drug index 3 (game.cpp market order)
-constexpr int kStashQty      = 5;     // AddCommodityToStash seed (exact qty pending)
-constexpr int kAcidSeedPrice = 190;   // Acid standard price (game.cpp): the stash cost basis
+constexpr int kAcid              = 3;   // commodity 0x44e = Acid = drug index 3 (game.cpp market order)
+constexpr int kStashQty          = 5;   // AddCommodityToStashInventory(0x44e, 5, ...) -- verified in Init
+constexpr int kAcidSeedPrice     = 20;  // AddCommodityToStashInventory price 0x14=20: the stash cost basis
+constexpr int kAcidStandardPrice = 25;  // SetStandardPrice(0x44e, 0x19=25): Acid's pinned sell price for the deal
 
 constexpr int   kHelpTrade        = 0x164;    // DisplayHelp "Touch here to trade with this dealer."
 constexpr int   kObjLeaveCar      = 0x54c;    // LeaveCar DisplayObjective
@@ -68,7 +76,14 @@ public:
         loadText(game.dataDir, "KEN_A03");       // InitMissionText("KEN_A03")
         g_->wanted.setMultiplier(10);            // ScriptPlayer::SetWantedMultiplier(10)
         g_->wanted.setMaxLevel(1);               // SetMaxWantedLevel(1)
-        g_->drugMarket().addStock(kAcid, kStashQty, kAcidSeedPrice);   // AddCommodityToStash commodity 0x44e (Acid)
+        // cKEN_A03::Init (verified @0x00acbc70): clear the deal drugs, seed 5 Acid at cost 20, pin Acid to 25 and
+        // freeze the market. RemoveCommodityFrom{Player,Stash}Inventory clears 0x448/0x44a/0x44c/0x44e (slots 0..3);
+        // AddCommodityToStashInventory(0x44e, 5, 0x14); SetStandardPrice(0x44e, 0x19); FreezeStockMarket(1).
+        auto& market = g_->drugMarket();
+        for (int i = 0; i <= kAcid; ++i) market.clearHeld(i);   // 0 Weed, 1 Downers, 2 Ecstasy, 3 Acid
+        market.addStock(kAcid, kStashQty, kAcidSeedPrice);      // seed 5 Acid, cost basis 20
+        market.setStandardPrice(kAcid, kAcidStandardPrice);     // pin Acid's sell price to 25
+        market.freezeMarket(true);                              // FreezeStockMarket(1): prices held for the deal
         setupDrugDeal();
     }
     ~KenA03() override { if (g_) cleanup(); }    // dev "Stop the mission" tears the dealer down
@@ -129,6 +144,7 @@ private:
     void cleanup() {
         g_->removeBlip(kDealerBlip);
         g_->gps.clearScripted(true);
+        g_->drugMarket().freezeMarket(false);   // restore normal price fluctuation on leaving the mission
         if (dealerUid_) { g_->peds.removePuppet(*g_, dealerUid_); dealerUid_ = 0; }
     }
 

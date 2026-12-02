@@ -99,20 +99,35 @@ void testStashCapEnforced() {
     check(!m.buy(w, idx, 1, 1), "buy past cap fails");
 }
 
-void testAddStockSeedsInventoryNoWallet() {
-    // cInventory::AddCommodity without a wallet debit (AddCommodityToStash): the mission stash seed used by cKEN_A03
-    // to stock the player with Acid to deal. No money moves; the slot gets the quantity + a cost basis.
+void testKenA03InitSeedsAcidAndPinsPrice() {
+    // cKEN_A03::Init (verified @0x00acbc70): clear the deal drugs, AddCommodityToStashInventory(Acid, 5, 20),
+    // SetStandardPrice(Acid, 25), FreezeStockMarket(1). The first deal then sells the 5 Acid at the pinned 25.
     DrugMarket m;
-    int acid = m.addCommodity(0x44e, DrugTier::Mid, 190);
+    int weed  = m.addCommodity(0x448, DrugTier::Cheap, 50);
+    int acid  = m.addCommodity(0x44e, DrugTier::Mid, 190);
     FakeWallet w(500);
-    check(m.addStock(acid, 5, 190), "addStock seeds 5 units");
-    check(w.cash == 500, "addStock does not touch the wallet");
-    check(m.quantityOf(acid) == 5, "inventory holds the 5 seeded units");
-    check(m.heldTotal() == 5, "held total is 5");
-    check(m.averagePaid(acid) == 190, "cost basis is the seed price 190");
-    // The deal sells it all off; quantityOf hitting 0 is cKEN_A03's completion gate.
-    uint16_t sold = m.sell(w, acid, 5, 185);
+    // The player might arrive with drugs from free-roam; Init clears the deal slots first.
+    m.buy(w, weed, 3, 50);
+    m.clearHeld(weed);
+    check(m.quantityOf(weed) == 0 && m.heldTotal() == 0, "clearHeld empties a slot and the held total");
+    // Seed the Acid stash with no wallet debit.
+    int before = w.cash;
+    check(m.addStock(acid, 5, 20), "addStock seeds 5 Acid");
+    check(w.cash == before, "addStock does not touch the wallet");
+    check(m.quantityOf(acid) == 5 && m.heldTotal() == 5, "5 Acid held");
+    check(m.averagePaid(acid) == 20, "cost basis is the seed price 20");
+    // Pin the price to 25 (outside the Mid band 150..500: the setter does not clamp) and freeze the market.
+    m.setStandardPrice(acid, 25);
+    check(m.commodity(acid).standardPrice == 25, "SetStandardPrice pins Acid to 25 (no band clamp)");
+    m.freezeMarket(true);
+    check(m.marketFrozen(), "market is frozen");
+    m.updatePrices([](int, int) { return 0; });   // a frozen pass must not move the price
+    check(m.commodity(acid).standardPrice == 25, "frozen market keeps the pinned price");
+    // Sell the 5 Acid at the pinned 25 -> +125, slot empties (cKEN_A03's completion gate).
+    int cashBefore = w.cash;
+    uint16_t sold = m.sell(w, acid, 5, 25);
     check(sold == 5 && m.quantityOf(acid) == 0, "selling the stash empties the slot (deal complete)");
+    check(w.cash == cashBefore + 125, "the deal pays 5 * 25 = 125");
     // Caps still apply (no overflow past 200) and bad ids are rejected.
     check(!m.addStock(acid, 201, 1), "addStock respects the 200-unit cap");
     check(!m.addStock(-1, 1, 1) && !m.addStock(99, 1, 1), "addStock rejects out-of-range ids");
@@ -248,7 +263,7 @@ int main() {
     testBuyDeductsMoneyAndAddsInventory();
     testBuyRejectedWhenBroke();
     testStashCapEnforced();
-    testAddStockSeedsInventoryNoWallet();
+    testKenA03InitSeedsAcidAndPinsPrice();
     testSellCreditsMoneyAndReducesInventory();
     testAveragePaidTracksCostBasis();
     testSellClampsToHeld();
