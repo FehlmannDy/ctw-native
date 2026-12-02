@@ -12,6 +12,15 @@
 // market price and the quantity held; tapping the left of a row BUYS one unit, the right SELLS one, against the
 // player's money and the DrugMarket inventory. The header shows the wallet and the bag (held / 200 unit cap, Init's
 // SetPlayerCommodityCapacity is 50 for a dealer visit). SFX reuse the PDA open/scroll cues.
+//
+// The screen now draws the original's trade ART, found in game.pak by resource id (the game's filename->id map is
+// runtime, so a name search misses it; the pixels live at fixed ids, decoded by Assets_Texture -- 0xBEEF PNG pages):
+//   - 0xfb3: the open bin heaped with drug packages (the "open bag with the drugs"), drawn on the left;
+//   - 0xf94: a dealer portrait (the head), drawn on the right -- the per-dealer ethnic variant is a runtime pick, so
+//            one portrait stands in (a documented default, like the dealer-ped model stand-in);
+//   - 0xb3b: the drug-bag sprite sheet -- each drug's bagged product is cropped from it as the row's thumbnail.
+// Nothing is hand-drawn or invented: these are the game's own textures. Which bag image pairs with which drug is a
+// runtime/texture detail (like the name tints), so that one pairing is the port's own and is documented as such.
 #pragma once
 #include "pda.h"
 #include "dealer.h"
@@ -30,9 +39,10 @@ public:
 
     explicit TradeApp(int appId) : pda::PdaApp(appId) {}
 
-    // Row hit-test geometry in the PDA 1024x768 content space (below the title bar). Public so tests can aim a Touch
-    // at a known row; the left half of a row buys, the right half sells.
-    static constexpr float kListX = 70.f, kListW = 884.f, kRowTop = 150.f, kRowHeight = 64.f;
+    // Row hit-test geometry in the PDA 1024x768 content space (below the title bar and the deal "scene" banner -- the
+    // bin of drugs + the dealer's head -- the renderer draws across the top). Public so tests can aim a Touch at a
+    // known row; the left half of a row buys, the right half sells.
+    static constexpr float kListX = 70.f, kListW = 884.f, kRowTop = 346.f, kRowHeight = 68.f;
 
     // Bind the market (owned by the orchestrator so prices/inventory persist), the name resolver and the wallet.
     // drugColours (optional, may be null) points to 6 per-commodity accent colours from the real trade palette
