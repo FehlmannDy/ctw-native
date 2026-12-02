@@ -99,6 +99,25 @@ void testStashCapEnforced() {
     check(!m.buy(w, idx, 1, 1), "buy past cap fails");
 }
 
+void testAddStockSeedsInventoryNoWallet() {
+    // cInventory::AddCommodity without a wallet debit (AddCommodityToStash): the mission stash seed used by cKEN_A03
+    // to stock the player with Acid to deal. No money moves; the slot gets the quantity + a cost basis.
+    DrugMarket m;
+    int acid = m.addCommodity(0x44e, DrugTier::Mid, 190);
+    FakeWallet w(500);
+    check(m.addStock(acid, 5, 190), "addStock seeds 5 units");
+    check(w.cash == 500, "addStock does not touch the wallet");
+    check(m.quantityOf(acid) == 5, "inventory holds the 5 seeded units");
+    check(m.heldTotal() == 5, "held total is 5");
+    check(m.averagePaid(acid) == 190, "cost basis is the seed price 190");
+    // The deal sells it all off; quantityOf hitting 0 is cKEN_A03's completion gate.
+    uint16_t sold = m.sell(w, acid, 5, 185);
+    check(sold == 5 && m.quantityOf(acid) == 0, "selling the stash empties the slot (deal complete)");
+    // Caps still apply (no overflow past 200) and bad ids are rejected.
+    check(!m.addStock(acid, 201, 1), "addStock respects the 200-unit cap");
+    check(!m.addStock(-1, 1, 1) && !m.addStock(99, 1, 1), "addStock rejects out-of-range ids");
+}
+
 void testSellCreditsMoneyAndReducesInventory() {
     DrugMarket m;
     int idx = m.addCommodity(0x448, DrugTier::Cheap, 50);
@@ -229,6 +248,7 @@ int main() {
     testBuyDeductsMoneyAndAddsInventory();
     testBuyRejectedWhenBroke();
     testStashCapEnforced();
+    testAddStockSeedsInventoryNoWallet();
     testSellCreditsMoneyAndReducesInventory();
     testAveragePaidTracksCostBasis();
     testSellClampsToHeld();

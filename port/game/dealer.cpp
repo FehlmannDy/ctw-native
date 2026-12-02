@@ -84,6 +84,23 @@ bool DrugMarket::buy(IWallet& wallet, int idx, uint16_t quantity, int unitPrice)
     return true;
 }
 
+// cInventory::AddCommodity (0x00877f30) without the wallet debit (AddCommodityToStash): same caps as buy, seeds the
+// slot with a cost basis of unitPrice * quantity. No money moves.
+bool DrugMarket::addStock(int idx, uint16_t quantity, int unitPrice) {
+    if (idx < 0 || idx >= static_cast<int>(market_.size()))
+        return false;
+    if (quantity == 0 || unitPrice < 0)
+        return false;
+    if (idx >= kMaxCommodities)             // slot id cap (0x00877f34: id <= 10)
+        return false;
+    if (static_cast<int>(heldTotal_) + static_cast<int>(quantity) > kInventoryUnitCap)
+        return false;                        // global unit cap (0x00877f4c: held + qty <= 200)
+    inventory_[idx].quantity = static_cast<uint16_t>(inventory_[idx].quantity + quantity);
+    inventory_[idx].totalPaid += static_cast<uint32_t>(unitPrice) * static_cast<uint32_t>(quantity);
+    heldTotal_ = static_cast<uint16_t>(heldTotal_ + quantity);
+    return true;
+}
+
 // cTradeManager::DoTrade sell branch (0x008c3908)
 uint16_t DrugMarket::sell(IWallet& wallet, int idx, uint16_t quantity, int unitPrice) {
     if (idx < 0 || idx >= static_cast<int>(market_.size()) || idx >= kMaxCommodities)

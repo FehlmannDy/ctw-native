@@ -88,6 +88,11 @@ void DevMenu::build(Game& g) {
             g.mission.reset();
             status_ = g.startMission("kena02") ? "Started kena02." : "kena02 could not start.";
         });
+        action("Start: first drug deal (kena03)", [this, &g] {
+            g.stopSequence();
+            g.mission.reset();
+            status_ = g.startMission("kena03") ? "Started kena03 (drive to the dealer, sell the Acid)." : "kena03 could not start.";
+        });
         action("Start: Drive to Ling / lose the cops (kena10)", [this, &g] {
             g.stopSequence();
             g.mission.reset();

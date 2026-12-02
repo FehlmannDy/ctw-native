@@ -118,6 +118,11 @@ public:
     // 0x008c3860). Credits unitPrice * soldQuantity. Returns the quantity sold.
     uint16_t sell(IWallet& wallet, int idx, uint16_t quantity, int unitPrice);
 
+    // cInventory::AddCommodity (0x00877f30) with no wallet debit: the script's AddCommodityToStash, used to seed a
+    // mission's starting drugs (e.g. cKEN_A03::Init stocks the player with Acid to deal). Same id/unit caps as buy;
+    // adds quantity to the slot with a unitPrice cost basis. Returns false (nothing added) if the caps would break.
+    bool addStock(int idx, uint16_t quantity, int unitPrice);
+
     // Held quantity / total units, for the trade UI and tests.
     uint16_t quantityOf(int idx) const;
     uint16_t heldTotal() const { return heldTotal_; }

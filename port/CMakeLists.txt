@@ -85,6 +85,7 @@ target_sources(ctw_gameplay PRIVATE game/gameplayapi.cpp game/cameraobstruction.
 target_sources(ctw_gameplay PRIVATE game/multiplayerworld.cpp)
 target_sources(ctw_gameplay PRIVATE game/forcecam.cpp)  # kena02::cForceCam (ForceCamVolume); no in-game caller yet
 target_sources(ctw_gameplay PRIVATE game/kena02.cpp)    # kena02::cKEN_A02 "Pursuit Farce" dojo melee tutorial (core)
+target_sources(ctw_gameplay PRIVATE game/kena03.cpp)    # kena03::cKEN_A03 first drug deal: sell the Acid stash on foot
 target_sources(ctw_gameplay PRIVATE game/kena10.cpp)    # kena10::cKEN_A10 drive Kenny's car to Ling, then lose the cops
 target_sources(ctw_gameplay PRIVATE game/dummy.cpp)     # kena02::cDummy (TrainingDummy), driven by kena02.cpp
 # The interface typeface the Porter is set in (Kryoto's Teletext, porter/public/fonts: see its README), built into
