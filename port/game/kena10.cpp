@@ -129,56 +129,15 @@ private:
     Game* g_ = nullptr;
     uint32_t carUid_ = 0;     // Kenny's car entity (CheckIfProperCar compares identity, not model)
     uint32_t ling_ = 0;       // the Ling puppet (met at the midtro)
-    uint32_t midtroCars_[3] = {0, 0, 0};   // the cMidtro demo cars: [0] lead, [1]/[2] the two cop cars taken down
     bool flashHelpShown_ = false;
 
-    // cMidtro::StartOffTakeDownBit (0xb1935c): the three scripted cars of the cops-tutorial cutscene. Lead car (model
-    // 94, ped 14) the player would ride; two cop cars (model 18, ped 10, roof lights) that get taken down on screen.
-    // All head north (0) at their SetSpeed; positions are the .rodata world coords. The cars drive from their spawn
-    // pose (velocity north) until taken down. (Not ported: cRoute AI driving + the player warp into the lead car;
-    // the cars roll on their initial velocity, which is enough for the fixed-camera cutscene to frame them.)
-    void spawnMidtroCars() {
-        struct Spawn { int model, ped; int32_t pos[3]; int speed; bool siren; };
-        const Spawn s[3] = {
-            {94, 14, {fx(188.55f), fx(-851.64f), 0}, 40, false},   // lead (not taken down)
-            {18, 10, {fx(193.16f), fx(-863.87f), 0}, 45, true},    // cop 1 -> takedown @116
-            {18, 10, {fx(184.67f), fx(-870.06f), 0}, 35, true},    // cop 2 -> takedown @180
-        };
-        for (int i = 0; i < 3; ++i) {
-            midtroCars_[i] = 0;
-            const int j = g_->spawnCar(s[i].model, s[i].pos, 0, -1);   // SetHeading(0) = north
-            if (j < 0) continue;
-            Vehicle& c = g_->cars[j];
-            c.keep = true;
-            c.engineOn = true;
-            c.siren = s[i].siren;   // ActivateRoofLights
-            g_->peds.createDriver(*g_, c, s[i].ped, g_->traffic.zoneOrDefault(c.pos[0], c.pos[1], false), 0);
-            c.vel[0] = 0; c.vel[1] = s[i].speed * 4096; c.vel[2] = 0;   // SetVelocity((0, speed, 0)) in Q12, north
-            midtroCars_[i] = c.uid;
-        }
-    }
-
-    // cMidtro::TakenDownCar (0xb1a028): stop the cop car and take it down (ForceTakeDown marks/credits it -- no
-    // destroy, no health write) then eject its occupants (AllOccupantsLeave).
-    void takedownMidtroCar(int i) {
-        if (i < 0 || i > 2 || !midtroCars_[i]) return;
-        for (Vehicle& c : g_->cars) {
-            if (c.uid != midtroCars_[i]) continue;
-            c.vel[0] = c.vel[1] = c.vel[2] = 0;   // ClearAllOrders + SetSpeed(0)
-            c.takenDown = true;                    // ForceTakeDown (mark + credit, no destroy)
-            g_->peds.releaseOccupants(*g_, c, false);   // AllOccupantsLeave(true, true): eject the driver
-            return;
-        }
-    }
-
-    void cleanupMidtroCars() {
-        for (uint32_t& uid : midtroCars_) {
-            if (!uid) continue;
-            for (int j = 0; j < (int)g_->cars.size(); ++j)
-                if (g_->cars[j].uid == uid) { g_->removeCar(j); break; }
-            uid = 0;
-        }
-    }
+    // Not ported: cMidtro's scripted takedown-demo cars (StartOffTakeDownBit 0xb1935c spawns a lead car + two cop
+    // cars, driven north and taken down on screen by TakenDownCar 0xb1a028 at FrameEventCounter ticks 116/180). The
+    // demo is filmed on a staged location (~188,-860) that the port's mission layer does not load into the world:
+    // cars spawn there fine but land in an unstreamed void (collision returns no ground, rest z = 0.3), so they are
+    // not framed. Reproducing the demo needs the cutscene-stage loading/streaming, a separate engine system; the
+    // midtro therefore plays as the camera cutscene only (Takedown0 meets Ling, Takedown2/Takedown3 are the camera
+    // moves over the empty stage).
 
     void missionHelp(int id, unsigned frames) {   // cContextHelp::DisplayMissionHelpKey(id, true, frames, true)
         g_->contextHelp.displayMissionHelpKey(*g_, id < 0x52F ? g_->mainText(id) : text(id), true, frames, true);
@@ -239,12 +198,13 @@ private:
             // its three camera shots while the FrameEventCounter takes the two cop cars down on screen (cop1 @116,
             // cop2 @180 ticks; SFX 624 @100/168 not ported). After the shots: clear the cars and start the
             // interactive lose-the-cops phase. (Each shot self-degrades if its .seq is absent.)
-            spawnMidtroCars();
-            wait(116, [this] { takedownMidtroCar(1); });   // FrameEventCounter 0x74
-            wait(180, [this] { takedownMidtroCar(2); });   // FrameEventCounter 0xb4
+            // The cops-tutorial midtro cutscene (camera only): Takedown0 meets Ling at her spot; Takedown2/Takedown3
+            // are the takedown-demo camera moves. The demo's scripted cars are a documented boundary (see the member
+            // note above) -- the staged location they are filmed at is not loaded by the port, so the shots play over
+            // the empty stage. Then the interactive lose-the-cops phase begins.
             playSeq(kSeqMidtro0, [this] {
                 playSeq(kSeqMidtro2, [this] {
-                    playSeq(kSeqMidtro3, [this] { cleanupMidtroCars(); loseCops(); });
+                    playSeq(kSeqMidtro3, [this] { loseCops(); });
                 });
             });
         });
@@ -280,7 +240,6 @@ private:
     void cleanup() {
         for (int id : {kKennyCarBlip, kLingBlip, kApartmentBlip}) g_->removeBlip(id);
         if (ling_) { g_->peds.removePuppet(*g_, ling_); ling_ = 0; }
-        cleanupMidtroCars();   // drop the cutscene cars if the mission is torn down before they are cleared
         g_->gps.clearScripted(true);
         g_->seqCamera.active = false;
         // The wanted cap/level are restored to their defaults by actStructure between missions.
