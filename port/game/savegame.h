@@ -59,6 +59,11 @@ public:
     void setCurrentSafehouse(int i) { data_[kScript + 0x7A1] = (uint8_t)i; }
     void setMissionPassed(int mission, int status);
     void setMissionPassed(int mission, int status, StatsData& stats);
+    // Tattoo-parlour score + ambient medal (SaveGameImpl), written by the parlour's end-of-minigame reward.
+    uint16_t tattooBestScore() const;                                      // TattooBestScore()  [0x008bd598]
+    void setTattooBestScore(uint16_t score);                               // TattooBestScore(i) [0x008bd574]
+    int ambientMissionMedal(int mission) const;                            // GetAmbientMissionMedal [0x008bda58]
+    void setAmbientMissionMedal(int mission, int medal, StatsData& stats); // SetAmbientMissionMedal [0x008bd9cc]
     int32_t percentageComplete(const StatsData& stats) const;
     void checkFor100PercentComplete(StatsData& stats) const;
     bool isMissionPassed(int mission) const;                    // IsMissionPassed: status 3

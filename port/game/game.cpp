@@ -2941,6 +2941,22 @@ void Game::startScratchCards(int level) {   // dev-menu Minigames+: buy and scra
     startMinigameCam(0xA000);
 }
 
+// cTattooParlour end-of-minigame outcome (DoReward 0x00c9699c + Finished's persistent upgrades 0x00c96804): convert
+// the gesture minigame's pass count into the cash reward, the medal and the best score. The gesture minigame that
+// produces `passes` (Gui::cTattoo / cTattooingApp) is not ported -- see tattooparlour.h -- so `passes` is the input.
+// Every write lands in live state the game reads: the wallet (GiveMoney), the "made from activities" stat, and the
+// save's tattoo best score / ambient medal (both surfaced by the PDA Stats app via SaveGame::progress()).
+tattooparlour::Reward Game::applyTattooParlourResult(int passes) {
+    tattooparlour::Hooks h;
+    h.giveMoney = [this](int a) { giveMoney((uint32_t)a); };                           // ScriptPlayer::GiveMoney
+    h.addMadeFromActivities = [this](int a) { stats.addMadeFromActivities((uint32_t)a); };  // StatsImpl::AddMadeFromActivities
+    h.bestScore = [this] { return (int)saveGame.tattooBestScore(); };                  // SaveGameImpl::TattooBestScore()
+    h.setBestScore = [this](int s) { saveGame.setTattooBestScore((uint16_t)s); };      // SaveGameImpl::TattooBestScore(i)
+    h.medalAwarded = [this] { return saveGame.ambientMissionMedal(tattooparlour::kAmbientMission); };
+    h.awardMedal = [this](int m) { saveGame.setAmbientMissionMedal(tattooparlour::kAmbientMission, m, stats.data()); };
+    return tattooparlour::finish(passes, h);
+}
+
 void Game::startEmptyBoot() {   // dev-menu Minigames+: start the visual empty-the-boot over the world
     if (!emptyBoot.loaded()) emptyBoot.load(dataDir);
     emptyBoot.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };

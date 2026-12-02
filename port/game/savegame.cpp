@@ -278,6 +278,26 @@ void SaveGame::setMissionPassed(int mission, int status, StatsData& stats) {
     checkFor100PercentComplete(stats);
 }
 
+// SaveGameImpl::TattooBestScore: the halfword at script +0x70E (the PDA Stats "tattoos done" value), read by
+// progress() above and written by the tattoo parlour's reward when a run beats the stored best.
+uint16_t SaveGame::tattooBestScore() const { return get<uint16_t>(data_, kScript + 0x70E); }
+void SaveGame::setTattooBestScore(uint16_t score) { put<uint16_t>(data_, kScript + 0x70E, score); }
+
+// SaveGameImpl::GetAmbientMissionMedal (0x008bda58): 2 bits per mission packed from script +0x4C (0 none .. 3 gold).
+int SaveGame::ambientMissionMedal(int mission) const {
+    return (int)((get<uint32_t>(data_, kScript + 0x4C + (mission >> 4) * 4) >> ((mission & 15) * 2)) & 3u);
+}
+
+// SaveGameImpl::SetAmbientMissionMedal (0x008bd9cc): upgrade-only -- write only when the new medal exceeds the stored
+// one (0x8bda00 cmp / b.hs skips when current >= new) -- then the live 100%-complete check. Same 2-bit packing as the
+// getter.
+void SaveGame::setAmbientMissionMedal(int mission, int medal, StatsData& stats) {
+    const int at = kScript + 0x4C + (mission >> 4) * 4, shift = (mission & 15) * 2;
+    if ((int)((get<uint32_t>(data_, at) >> shift) & 3u) >= medal) return;
+    put<uint32_t>(data_, at, (get<uint32_t>(data_, at) & ~(3u << shift)) | ((uint32_t)(medal & 3) << shift));
+    checkFor100PercentComplete(stats);
+}
+
 // cSaveGameMgr::SumUpPercentageComplete: script fields plus the actual live stats section.
 int32_t SaveGame::percentageComplete(const StatsData& stats) const {
     uint32_t score = 0;
