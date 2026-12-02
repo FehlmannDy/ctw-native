@@ -66,8 +66,12 @@ private:
     bool resultFired_ = false;
     bool dragging_ = false;
 
-    static constexpr int kMaskW = 16, kMaskH = 16;   // scratch mask resolution per panel
-    bool mask_[scratchcards::kBoxes][kMaskW * kMaskH];   // true == still covered
+    // One scratch mask over the whole card coating patch (not per-panel): true == still covered by silver.
+    static constexpr int kScratchW = 96, kScratchH = 80;
+    bool scratchMask_[kScratchW * kScratchH];
+    // Map a design-space point / the active card's coating region to mask cells, and a mask cell back to design space.
+    void regionRect(float& rx, float& ry, float& rw, float& rh) const;
+    bool boxRevealedByMask(int box) const;   // >= 40% of the box's window scratched
 
     SpriteSet sprites_;
     unsigned sheet_ = 0;

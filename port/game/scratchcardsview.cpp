@@ -65,6 +65,18 @@ constexpr Pt kBoxTex[scratchcards::kLevels][scratchcards::kBoxes] = {
     {{287, 120}, {370, 120}, {287, 177}, {370, 177}, {287, 241}, {370, 241}},
 };
 constexpr float kPanelHalf = 30.f;   // design-space half-size of a panel cell (symbol ~48-60px, reveal window ~32)
+
+// The silver coating is ONE patch over the whole card scratch area (as in the original: a single 256x256 cBgManager
+// bitmap you erode), not per-panel. Region per level in DESIGN space {x,y,w,h} = the measured grey-blob bounding box
+// (ticket-texture bbox + (272,224)); each sits inside the binary 256x256 coating rect (coatX/coatY above). The player
+// scratches this one patch; a panel reveals (for win counting) once >=40% of ITS window is scratched.
+constexpr float kRegion[scratchcards::kLevels][4] = {
+    {483.f, 250.f, 232.f, 221.f},   // L0 Burger Shot
+    {493.f, 286.f, 230.f, 196.f},   // L1 Liberty City Lotto (the six-disc pyramid bbox)
+    {499.f, 252.f, 232.f, 221.f},   // L2 Wigwam Burger
+    {520.f, 297.f, 198.f, 191.f},   // L3 Ammu-Nation
+    {486.f, 281.f, 229.f, 228.f},   // L4 I'm Rich
+};
 }  // namespace
 
 bool ScratchCardsView::load(const std::string& dataDir) {
@@ -86,8 +98,7 @@ bool ScratchCardsView::load(const std::string& dataDir) {
 void ScratchCardsView::start(int level, const scratchcards::Rng& rng, scratchcards::SaveState& save) {
     scratchcards::ScratchCards::buy(level, takeMoney, addSpent);   // Process state 2 charge
     game_.setupCard(level, rng, save);
-    for (int b = 0; b < scratchcards::kBoxes; ++b)
-        for (int i = 0; i < kMaskW * kMaskH; ++i) mask_[b][i] = true;   // fully covered
+    for (int i = 0; i < kScratchW * kScratchH; ++i) scratchMask_[i] = true;   // one coating patch, fully covered
     active_ = true;
     resultFired_ = false;
     dragging_ = false;
@@ -109,38 +120,50 @@ void ScratchCardsView::toApp(int x, int y, int W, int H, float& ax, float& ay) c
     ay = H > 0 ? y * 768.f / H : 0.f;
 }
 
-void ScratchCardsView::scratchAt(float ax, float ay) {
-    for (int b = 0; b < scratchcards::kBoxes; ++b) {
-        if (game_.revealed(b)) continue;
-        int px, py, pw, ph;
-        panelRect(b, px, py, pw, ph);
-        if (ax < px || ay < py || ax >= px + pw || ay >= py + ph) continue;
-        // Clear a small brush of mask cells around the finger.
-        const int cx = (int)((ax - px) / pw * kMaskW);
-        const int cy = (int)((ay - py) / ph * kMaskH);
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int mx = cx + dx, my = cy + dy;
-                if (mx >= 0 && mx < kMaskW && my >= 0 && my < kMaskH) mask_[b][my * kMaskW + mx] = false;
-            }
-        // The ported CalculatePercentageRemoved over the mask; reveal at the 40% threshold, then re-check the card.
-        auto alpha = [this, b](int mx, int my) -> uint8_t {
-            if (mx < 0 || mx >= kMaskW || my < 0 || my >= kMaskH) return 0xff;
-            return mask_[b][my * kMaskW + mx] ? 0xff : 0;
-        };
-        const int pct = scratchcards::ScratchCards::calculatePercentageRemoved(alpha, 0, 0, kMaskW, kMaskH);
-        if (pct >= scratchcards::kRevealThreshold) {
-            game_.revealBox(b);
-            using State = scratchcards::ScratchCards::State;
-            const State st = game_.checkCard();
-            // AwardPrize fires once the card resolves: a win pays the prize (the Game wiring moves money + stats),
-            // a loss pays nothing.
-            if (!resultFired_ && (st == State::Won || st == State::Lost)) {
-                resultFired_ = true;
-                if (onResult) onResult(st == State::Won ? game_.awardPrize() : scratchcards::Prize{});
-            }
+void ScratchCardsView::regionRect(float& rx, float& ry, float& rw, float& rh) const {
+    const int lvl = game_.level();
+    const int L = (lvl >= 0 && lvl < scratchcards::kLevels) ? lvl : 0;
+    rx = kRegion[L][0]; ry = kRegion[L][1]; rw = kRegion[L][2]; rh = kRegion[L][3];
+}
+
+// cScratchCardApp::CheckCard (0x820e70): a panel is revealed once >= 40% of its window is scratched. Here the window
+// is the panel's design cell, sampled against the one global coating mask (CalculatePercentageRemoved over the patch).
+bool ScratchCardsView::boxRevealedByMask(int box) const {
+    int px, py, pw, ph; panelRect(box, px, py, pw, ph);
+    float rx, ry, rw, rh; regionRect(rx, ry, rw, rh);
+    int covered = 0, total = 0;
+    for (int my = 0; my < kScratchH; ++my)
+        for (int mx = 0; mx < kScratchW; ++mx) {
+            const float dxp = rx + (mx + 0.5f) * rw / kScratchW;
+            const float dyp = ry + (my + 0.5f) * rh / kScratchH;
+            if (dxp < px || dyp < py || dxp >= px + pw || dyp >= py + ph) continue;
+            ++total;
+            if (scratchMask_[my * kScratchW + mx]) ++covered;
         }
-        return;
+    if (total == 0) return false;
+    return (total - covered) * 100 / total >= scratchcards::kRevealThreshold;
+}
+
+void ScratchCardsView::scratchAt(float ax, float ay) {
+    float rx, ry, rw, rh; regionRect(rx, ry, rw, rh);
+    if (ax < rx || ay < ry || ax >= rx + rw || ay >= ry + rh) return;   // only the one coating patch is scratchable
+    const int cx = (int)((ax - rx) / rw * kScratchW);
+    const int cy = (int)((ay - ry) / rh * kScratchH);
+    for (int dy = -2; dy <= 2; ++dy)   // the finger clears a brush of coating cells
+        for (int dx = -2; dx <= 2; ++dx) {
+            const int mx = cx + dx, my = cy + dy;
+            if (mx >= 0 && mx < kScratchW && my >= 0 && my < kScratchH) scratchMask_[my * kScratchW + mx] = false;
+        }
+    // Re-evaluate each still-covered panel; reveal at >=40%, then re-check the card for a win/lose result.
+    for (int b = 0; b < scratchcards::kBoxes; ++b) {
+        if (game_.revealed(b) || !boxRevealedByMask(b)) continue;
+        game_.revealBox(b);
+        using State = scratchcards::ScratchCards::State;
+        const State st = game_.checkCard();
+        if (!resultFired_ && (st == State::Won || st == State::Lost)) {
+            resultFired_ = true;
+            if (onResult) onResult(st == State::Won ? game_.awardPrize() : scratchcards::Prize{});
+        }
     }
 }
 
@@ -216,33 +239,46 @@ void ScratchCardsView::render(int W, int H) const {
     if (!drawTexId(kCardTex[L], kCardSrc, kCardX, kCardY, kCardSrc[2], kCardSrc[3], kx, ky))
         Hud_Rect(kCardX * kx, kCardY * ky, kCardSrc[2] * kx, kCardSrc[3] * ky, 0x2C3850FFu);   // geometry fallback
 
+    // Each panel's prize symbol goes down FIRST, under the coating (SS_ScratchCard sprite whose index IS the symbol
+    // value -- identity map, PlaceGridSprites 0x8239c4). Covered panels stay hidden behind the silver; as the player
+    // scratches, the symbol shows through the holes, exactly as on the real card.
     for (int b = 0; b < scratchcards::kBoxes; ++b) {
         int px, py, pw, ph; panelRect(b, px, py, pw, ph);
-        if (game_.revealed(b)) {
-            // Reveal the prize symbol: SS_ScratchCard sprite whose index IS the box's symbol value (identity map,
-            // PlaceGridSprites 0x8239c4). Fall back to the number only if the sheet is missing.
-            if (sheetOk_)
-                drawSymbolCentered(game_.boxSymbol(b), px + pw * 0.5f, py + ph * 0.5f, pw * 1.3f, 1.f, W, H);
-            else {
-                char s[8]; std::snprintf(s, sizeof(s), "%d", game_.boxSymbol(b));
-                Hud_Text((px + pw * 0.5f - 8) * kx, (py + ph * 0.5f - 12) * ky, 2.0f, 0x202020FFu, s);
-            }
-        } else {
-            // Still-covered panel: the silver scratch-off coating (cBgManager bitmap), eroded cell by cell as the
-            // finger scratches (CalculatePercentageRemoved over the mask; reveal at 40%).
-            const float cw = (float)pw / kMaskW, chh = (float)ph / kMaskH;
-            for (int my = 0; my < kMaskH; ++my)
-                for (int mx = 0; mx < kMaskW; ++mx)
-                    if (mask_[b][my * kMaskW + mx])
-                        Hud_Rect((px + mx * cw) * kx, (py + my * chh) * ky, cw * kx + 1, chh * ky + 1, 0xC2C6CEFFu);
+        if (sheetOk_)
+            drawSymbolCentered(game_.boxSymbol(b), px + pw * 0.5f, py + ph * 0.5f, pw * 1.3f, 1.f, W, H);
+        else if (game_.revealed(b)) {
+            char s[8]; std::snprintf(s, sizeof(s), "%d", game_.boxSymbol(b));
+            Hud_Text((px + pw * 0.5f - 8) * kx, (py + ph * 0.5f - 12) * ky, 2.0f, 0x202020FFu, s);
         }
+    }
+
+    // ONE silver scratch-off coating over the whole card area (as in the original: a single cBgManager bitmap you
+    // erode, not six patches), drawn on TOP of the symbols with the scratched cells left out. A panel that has crossed
+    // the 40% reveal threshold is cleared completely so its symbol reads cleanly.
+    {
+        float rx, ry, rw, rh; regionRect(rx, ry, rw, rh);
+        const float cw = rw / kScratchW, chh = rh / kScratchH;
+        for (int my = 0; my < kScratchH; ++my)
+            for (int mx = 0; mx < kScratchW; ++mx) {
+                if (!scratchMask_[my * kScratchW + mx]) continue;               // scratched hole
+                const float dxp = rx + mx * cw, dyp = ry + my * chh;
+                const float ccx = dxp + cw * 0.5f, ccy = dyp + chh * 0.5f;      // cell centre in design space
+                bool inRevealed = false;
+                for (int b = 0; b < scratchcards::kBoxes && !inRevealed; ++b) {
+                    if (!game_.revealed(b)) continue;
+                    int px, py, pw, ph; panelRect(b, px, py, pw, ph);
+                    if (ccx >= px && ccy >= py && ccx < px + pw && ccy < py + ph) inRevealed = true;
+                }
+                if (inRevealed) continue;                                       // finished panel: fully uncovered
+                Hud_Rect(dxp * kx, dyp * ky, cw * kx + 1, chh * ky + 1, 0xC2C6CEFFu);
+            }
     }
 
     // Win/lose/instruction caption. The real screen uses the SCARDS GXT (help string id 2 / lose id 1); kept as plain
     // text until GXT app-text is wired here.
     const State st = game_.state();
     const char* label = st == State::Won ? "WINNER!" :
-                        st == State::Lost ? "No win - try another card" : "Scratch the silver panels";
+                        st == State::Lost ? "No win - try another card" : "Scratch the silver coating";
     Hud_Text(kCardX * kx, (kCardY + kCardSrc[3] + 14.f) * ky, 1.2f, 0xFFFFFFFFu, label);
     if (st == State::Won) {
         const scratchcards::Prize pr = game_.awardPrize();
