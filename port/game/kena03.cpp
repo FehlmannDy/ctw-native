@@ -26,16 +26,21 @@
 //     StartTrade (0x00acf6c0): AddTradeCommodity(0x452, qty = GetMoney>24?5:1, price 5) + ActivateTradeApp(style 1);
 //     the dealer OFFERS the Coke (cDealer type-1 BUY offer -- ported in DrugMarket::addTrade). Done when the offer is
 //     bought out (GetTradeCommodityInfo(0x452) qty == 0) -> DoMidtro2 (0x00acfe94).
+//   EndMidtro2 (0x00ad10a0): SetWantedLevel(2) + the "get to the safehouse" objective.
+//   GotoSafehouse (0x00ad25b8): PlotGPSRoute + blip to the safehouse (376.84, 22.48); reach the 40u area ->
+//     EnterSafehouse -> PlayerExitingSafehouseAtEnd clears the wanted level -> CheckPlayerHasStashedTheDrugs (Coke
+//     0x452 == 0) -> Passed (0x00ad2c2c): MissionFinished(true). The full mission now completes.
 //
 // NOT PORTED (boundaries, documented -- not faked):
 //   - The two .seq cutscenes: DoMidtro1 Midtro1a.seq (security camera) and DoMidtro2 Midtro2.seq. `playSeq` is
 //     kena10-local, and the hash-keyed .seq cannot be confirmed present for kena03, so they are skipped (the state
-//     changes they bracket -- SetMaxWantedLevel(6) -- are applied).
+//     changes they bracket -- SetMaxWantedLevel(6), the EndMidtro2 wanted level -- are applied).
 //   - Kenny's email interlude between the deals: ShowEmail / WaitForEmailToBeRead / EmailNowRead. Game::sendEmail
 //     exists but the HasEmailBeenRead read-gate is not ported, so the email + UnlockTradeStatsApp(1) are skipped.
-//   - The DoMidtro2 cop AMBUSH needs cMissionCop (scripted cop cars with armed cop peds); the finish needs the
-//     safehouse drug-stash mechanic (CheckPlayerHasStashedTheDrugs) + the mission pass. The port stops once the Coke
-//     is bought (the DoMidtro2 boundary).
+//   - The DoMidtro2 cop AMBUSH's cinematic (cMissionCop: scripted armed cop cars) is a boundary; its gameplay
+//     outcome -- 2 stars and the pursuing cops -- IS ported via EndMidtro2's SetWantedLevel(2) + the wanted system.
+//   - The safehouse drug-stash app (0x36): reaching the safehouse deposits the deal's Coke (clearHeld) rather than
+//     the player stashing it through the stash UI -- the CheckPlayerHasStashedTheDrugs effect, UI not ported.
 //   - The exact dealer model behind WorldImpl::CreatePed(7,0)/CreatePed(1,2) (chosen inside CreatePed; not traced) --
 //     a generic male puppet stands in at the right spot.
 //   - SetAmbientCopPercentageMultiplier(0) and SuppressContextHelp(1) (no port API). The "go to the dealer" objective
@@ -50,10 +55,11 @@
 namespace {
 constexpr int32_t fx(float v) { return (int32_t)(v * 4096.f); }
 
-enum { kDealerBlip = 1 };   // our blip id (distinct), not a game value
+enum { kDealerBlip = 1, kSafehouseBlip = 2 };   // our blip ids (distinct), not game values
 
-// eMission id 0x3B3 (inferred, cKEN_A03). The save slot is pending (the mission pass is not ported yet).
-constexpr int kKenA03Id = 0x3B3;
+// eMission id 0x3B3 (inferred, cKEN_A03). Save slot 39 (inferred: KEN_A01=0x3B1/slot37, A02=0x3B2/slot38 series).
+constexpr int kKenA03Id   = 0x3B3;
+constexpr int kKenA03Slot = 39;
 
 // Deal-location table @0x004963c0 (4 x {x,y,z} Q20.12, z=0). Deal 0 uses entry [0], deal 1 (Coke) entry [1].
 const int32_t kDeal0[3] = {fx(211.0f), fx(466.0f), 0};                 // 0x000d3000, 0x001d2000 = (211.0, 466.0)
@@ -66,6 +72,13 @@ constexpr int kAcidSeedPrice     = 20;  // AddCommodityToStashInventory price 0x
 constexpr int kAcidStandardPrice = 25;  // SetStandardPrice(0x44e, 0x19=25): Acid's pinned sell price for the deal
 constexpr int kCokeOfferPrice    = 5;   // AddTradeCommodity(0x452, qty, 5): the dealer's Coke offer price
 constexpr int kMaxWantedMidtro   = 6;   // MidtroFinished SetMaxWantedLevel(6)
+constexpr int kForcedWanted      = 2;   // EndMidtro2 SetWantedLevel(2, false, true, true)
+constexpr int kObjSafehouse      = 0x542;   // GotoSafehouse DisplayObjective
+
+// EndMidtro2 (0x00ad10a0) -> GotoSafehouse (0x00ad25b8): the safehouse (apartment). Raw Q20.12 from the binary:
+const int32_t kSafehouse[3]    = {0x00178d70, 0x000167ae, 0};   // area centre @0x47e768 = (376.84, 22.48)
+const int32_t kSafehouseGps[3] = {0x00173599, 0x00018400, 0};   // PlotGPSRoute dest @0x47a040 = (371.35, 24.25)
+constexpr float kSafehouseRadius = 40.0f;   // GoToApartment WhenEnters area 0x28000 = 40.0u
 
 constexpr int   kHelpTrade        = 0x164;    // DisplayHelp "Touch here to trade with this dealer."
 constexpr int   kObjLeaveCar      = 0x54c;    // LeaveCar DisplayObjective
@@ -184,15 +197,43 @@ private:
         when([this] { return g_->drugMarket().tradeQuantity(kCoke) == 0; }, [this] { secondDealDone(); });
     }
 
-    void secondDealDone() {   // DoMidtro2 0x00acfe94 boundary: the Coke is bought.
+    void secondDealDone() {   // DoMidtro2 0x00acfe94: the Coke is bought -> the ambush beat + the safehouse run.
         g_->closePda();       // the deal ends: the trade closes (the original fades to the DoMidtro2 cutscene)
         g_->removeBlip(kDealerBlip);
         g_->gps.clearScripted(true);
         g_->drugMarket().clearTrades();
         if (dealerUid_) { g_->peds.removePuppet(*g_, dealerUid_); dealerUid_ = 0; }
         secondDealDone_ = true;
-        // Not ported (boundaries): DoMidtro2 Midtro2.seq cop AMBUSH (cMissionCop armed cop cars), the drive to the
-        // safehouse, CheckPlayerHasStashedTheDrugs (the drug-stash mechanic) and the mission pass.
+        driveToSafehouse();
+    }
+
+    void driveToSafehouse() {   // EndMidtro2 (0x00ad10a0) -> GotoSafehouse (0x00ad25b8).
+        // EndMidtro2 forces wanted >= 2 (SetWantedLevel(2, false, true, true)); the port's wanted system then spawns
+        // the pursuing cops. The scripted cMissionCop cutscene ambush (DoMidtro2) is a boundary, but its gameplay
+        // outcome IS this: 2 stars and a run to the safehouse. GotoSafehouse plots the GPS + blips the safehouse.
+        g_->wanted.scriptSetLevel(kForcedWanted, false, true, true);
+        g_->showObjective(text(kObjSafehouse), kObjFrames);          // GotoSafehouse DisplayObjective (0x542)
+        g_->addBlip(kSafehouse, 0xFFE000FFu, kSafehouseBlip, 1);     // SetNearestSafehouseBlipped
+        g_->gps.plot(*g_, kSafehouseGps, false);                     // PlotGPSRoute dest @0x47a040
+        when([this] { return nearPt(kSafehouse, kSafehouseRadius); }, [this] { enterSafehouse(); });
+    }
+
+    void enterSafehouse() {   // NearSafehouseAtEnd -> EnterSafehouse -> PlayerExitingSafehouseAtEnd -> CheckStashed.
+        g_->removeBlip(kSafehouseBlip);
+        g_->gps.clearScripted(true);
+        g_->wanted.scriptSetLevel(0, false, true, true);   // PlayerExitingSafehouseAtEnd: SetWantedLevel(0)
+        // CheckPlayerHasStashedTheDrugs (0x00ad2ba0): the pass needs the Coke stashed (player inv 0x452 == 0). The
+        // safehouse drug-stash app (0x36) is not ported, so reaching the safehouse deposits the deal's Coke into the
+        // stash (clearHeld) -- the player-visible effect of stashing.
+        g_->drugMarket().clearHeld(kCoke);
+        passed();
+    }
+
+    void passed() {   // Passed (0x00ad2c2c) -> WorldImpl::MissionFinished(true, 0, 0).
+        cleanup();
+        g_->saveGame.setMissionPassed(kKenA03Slot, SaveGame::kPassed);   // slot 39 (inferred)
+        g_->showWinLose(g_->mainText(0x5D), 0x5A);   // "MISSION PASSED"
+        pass();
     }
 
     void cleanup() {
