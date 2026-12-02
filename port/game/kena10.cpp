@@ -51,6 +51,7 @@
 #include "game.h"
 #include "sequence.h"
 #include "gototask.h"   // VehicleGoTo: drive the cMidtro demo cars along their cRoute waypoints
+#include "sound.h"      // TheSound().scriptSfx: the takedown screech cue (SoundImpl::PlaySFX 0x270)
 #include <cstdint>
 #include <cmath>
 
@@ -222,16 +223,20 @@ private:
         if (midtroDemo_) {
             Vehicle* lead = findCar(midtroCars_[0]);
             if (lead) {
-                const int16_t h = lead->heading();            // angleTo convention: 0 = +Y (north)
-                const float a = (float)h / 10430.f;
-                const float fx = std::sin(a), fy = std::cos(a);   // forward unit vector
-                const float back = 17.f, up = 24.f;               // chase: units behind + above the car
+                // Top-down tracking camera (like the game's own overhead view), NOT a behind-the-car chase: a FIXED
+                // north-up orientation so it does not rotate with the car, high above the cluster and only slightly
+                // south so all three cars stay in frame as they drive north.
+                const float back = 12.f, up = 45.f;              // high above the cluster, a little to the south
                 game.seqCamera.active = true;
-                game.seqCamera.eye[0] = lead->pos[0] - (int32_t)(fx * back * 4096.f);
-                game.seqCamera.eye[1] = lead->pos[1] - (int32_t)(fy * back * 4096.f);
+                game.seqCamera.eye[0] = lead->pos[0];
+                game.seqCamera.eye[1] = lead->pos[1] - (int32_t)(back * 4096.f);
                 game.seqCamera.eye[2] = lead->pos[2] + (int32_t)(up * 4096.f);
-                game.seqCamera.yaw = (uint16_t)h;                 // look along the car's travel
-                game.seqCamera.pitch = 55000;                     // downward, ~the gameplay follow pitch
+                game.seqCamera.yaw = 0;                           // fixed: north-up, independent of the car heading
+                game.seqCamera.pitch = 52000;                     // steep bird's-eye (classic CTW overhead, not a chase)
+                // Move the audio listener / streaming focus onto the cars. The original gets this for free (the player
+                // is warped into the lead car, so Game::focus follows it); the port's player stays put, so without this
+                // the three cars are out of audio range and the scene is silent.
+                game.setFocusOverride(lead->pos);
             }
         }
     }
@@ -247,7 +252,11 @@ private:
         g_->scriptCarControls.erase(c->uid);
         g_->setStop(*c, true);                        // Vehicle::SetStop
         c->vel[0] = c->vel[1] = c->vel[2] = 0;        // SetSpeed(0)
-        c->takenDown = true;                           // ForceTakeDown (mark + credit, no destroy)
+        // ForceTakeDown -> cVehicle::SetTakenDown(true) (0x8e30b0): the on-screen "wreck" of a taken-down car -- all
+        // five flaps (doors/hood/boot) pop open, 0-5 random debris pieces spawn, the siren cuts out and the takedown
+        // impact sound (AddSoundEvent 0x18/0x7F/0xBB8) plays. This is the same presentation as ramming a cop car; the
+        // old code set the raw `takenDown` flag directly and skipped all of it, so the takedown had no crash at all.
+        c->setTakenDown(true);
         g_->peds.releaseOccupants(*g_, *c, false);    // AllOccupantsLeave: eject the driver
     }
 
@@ -271,14 +280,25 @@ private:
     void startMidtroDemo() {
         midtroDemo_ = true;
         spawnMidtroCars();
+        wait(100, [this] { screechAt(1); });           // FrameEventCounter 0x64: the crash/screech cue before cop 1
         wait(116, [this] { takedownMidtroCar(1); });   // FrameEventCounter 0x74: cop car 1 taken down on screen
+        wait(168, [this] { screechAt(2); });           // FrameEventCounter 0xa8: the crash/screech cue before cop 2
         wait(180, [this] { takedownMidtroCar(2); });   // FrameEventCounter 0xb4: cop car 2 taken down on screen
         wait(240, [this] { endMidtroDemo(); });        // the demo runs ~8 s, then hand back to the dialogue + mission
+    }
+
+    // cMidtro::FrameEventCounter's SoundImpl::PlaySFX(0x270, 0x7F, 0x1770, carPos) at frames 100/168: the screech/
+    // crash cue, fired ~16 frames before each cop car is taken down, at that car's position.
+    void screechAt(int i) {
+        if (i < 0 || i >= kMidtroCount || !midtroCars_[i]) return;
+        if (Vehicle* c = findCar(midtroCars_[i]))
+            TheSound().scriptSfx(c->pos, 0x270, 0x7F, 0x1770);   // sample 624, volume 127, radius 6000
     }
 
     void endMidtroDemo() {
         midtroDemo_ = false;
         g_->seqCamera.active = false;   // release the chase camera back to the gameplay camera
+        g_->clearFocusOverride();       // audio listener / streaming focus back to the player
         // Takedown3 is the Ling reaction comic ("Get us out of here!"); Takedown2 is a separate establishing camera
         // that does not frame the cars (eye at 488,-1079), so it is left out of the port's demo. Then lose the cops.
         playSeq(kSeqMidtro3, [this] { cleanupMidtroCars(); loseCops(); });

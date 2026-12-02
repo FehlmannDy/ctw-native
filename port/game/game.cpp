@@ -417,7 +417,9 @@ void Game::addSteamCloud(const int32_t pos[3], uint16_t colour, int16_t scale) {
 }
 
 void Game::focus(int32_t o[3]) const {
-    const int32_t* p = populationOverride_ ? populationCentre_ : playerCar >= 0 ? cars[playerCar].pos : player.pos;
+    const int32_t* p = focusOverrideActive_ ? focusOverride_
+                     : populationOverride_ ? populationCentre_
+                     : playerCar >= 0 ? cars[playerCar].pos : player.pos;
     o[0] = p[0]; o[1] = p[1]; o[2] = p[2];
 }
 

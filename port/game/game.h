@@ -215,10 +215,17 @@ public:
     uint32_t nextUid = 1;
     bool populationOverride_ = false;
     int32_t populationCentre_[3]{};
+    bool focusOverrideActive_ = false;
+    int32_t focusOverride_[3]{};
     uint32_t populationCursor_ = 0, populationFrame_ = 0;
     bool canSee(const int32_t pos[3], float radius) const;   // the drawn camera's frustum (rendering only)
     void spawnGenerated(int infoId, const int32_t pos[3], int16_t heading, int palette);   // cCarGenManager -> CreateRandomCar
     void focus(int32_t out[3]) const;           // the player (or his car)
+    // Scripted focus override: moves the audio listener / streaming focus off the player for a set-piece the player
+    // is not standing in (e.g. kena10's takedown demo, where the original has the player warped into the lead car so
+    // focus follows it). Set each frame while active; clear when done.
+    void setFocusOverride(const int32_t p[3]) { focusOverride_[0]=p[0]; focusOverride_[1]=p[1]; focusOverride_[2]=p[2]; focusOverrideActive_=true; }
+    void clearFocusOverride() { focusOverrideActive_ = false; }
     void viewCamera(WorldCamera& cam) const;    // the active camera
     void removeFarCars();                       // cVehicle::ShouldBeDestroyed
     void enterOrExit();
