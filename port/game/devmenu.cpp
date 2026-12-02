@@ -93,6 +93,16 @@ void DevMenu::build(Game& g) {
             g.mission.reset();
             status_ = g.startMission("kena10") ? "Started kena10." : "kena10 could not start.";
         });
+        action("kena10: takedown demo (chase cam)", [this, &g] {
+            g.stopSequence();
+            g.mission.reset();
+            if (g.startMission("kena10") && g.mission) {
+                g.mission->debugTrigger(g);
+                status_ = "kena10 takedown demo staged.";
+            } else {
+                status_ = "kena10 could not start.";
+            }
+        });
         action("Stop the mission", [this, &g] {
             g.mission.reset();
             g.stopSequence();

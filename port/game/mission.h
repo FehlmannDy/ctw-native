@@ -132,6 +132,9 @@ private:
     ScriptCallbackOwner callbacks_;
 public:
     virtual int id() const = 0;           // cMission +0x18; appended after the existing virtual methods.
+    // Dev-only: jump a mission straight to a scripted set-piece for testing (not part of the game's control flow).
+    // Default does nothing; a mission overrides it to stage a hard-to-reach beat (e.g. kena10's takedown demo).
+    virtual void debugTrigger(Game&) {}
 };
 
 // The player's two cScreenFade states. Camera callbacks use a separate frames+1 timer; this object does not

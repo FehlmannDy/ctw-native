@@ -157,6 +157,7 @@ private:
     VehicleGoTo midtroDriver_[3];
     int midtroWp_[3] = {0, 0, 0};
     bool midtroDriving_[3] = {false, false, false};
+    bool midtroDemo_ = false;   // the takedown demo is running: drive the cars + chase them with the cutscene camera
 
     Vehicle* findCar(uint32_t uid) {
         if (!uid) return nullptr;
@@ -214,6 +215,25 @@ private:
             midtroDriver_[i].process(game, *c, kMidtroSpeed[i], yoke);
             game.scriptCarControls[c->uid] = yoke;
         }
+        // The takedown demo's camera. The original warps the player into the lead car (Car1) so the gameplay camera
+        // frames the three-car cluster; the port can't make a scripted car the player's car, so instead it drives the
+        // cutscene camera as a chase cam behind + above the lead car (which also force-streams the world around
+        // seqCamera.eye, so the cars render). Approximation of cMidtro's player-in-car view (documented).
+        if (midtroDemo_) {
+            Vehicle* lead = findCar(midtroCars_[0]);
+            if (lead) {
+                const int16_t h = lead->heading();            // angleTo convention: 0 = +Y (north)
+                const float a = (float)h / 10430.f;
+                const float fx = std::sin(a), fy = std::cos(a);   // forward unit vector
+                const float back = 17.f, up = 24.f;               // chase: units behind + above the car
+                game.seqCamera.active = true;
+                game.seqCamera.eye[0] = lead->pos[0] - (int32_t)(fx * back * 4096.f);
+                game.seqCamera.eye[1] = lead->pos[1] - (int32_t)(fy * back * 4096.f);
+                game.seqCamera.eye[2] = lead->pos[2] + (int32_t)(up * 4096.f);
+                game.seqCamera.yaw = (uint16_t)h;                 // look along the car's travel
+                game.seqCamera.pitch = 55000;                     // downward, ~the gameplay follow pitch
+            }
+        }
     }
 
     // cMidtro::TakenDownCar (0xb1a028): stop the cop car's route (the port keeps it alive after a takedown, so the
@@ -241,6 +261,36 @@ private:
                 if (g_->cars[j].uid == midtroCars_[i]) { g_->removeCar(j); break; }
             midtroCars_[i] = 0;
         }
+    }
+
+    // The real-time takedown demo (cMidtro::StartOffTakeDownBit 0xb1935c): spawn the three mission cars, drive them,
+    // chase them with the cutscene camera (onFrame), and take the two cop cars down on the FrameEventCounter ticks
+    // 116/180 (0xb19eac). The original warps the player into the lead car and plays its .seq camera shots; the port's
+    // approximation drives a chase camera (see onFrame) because the .seq cameras do not frame the car cluster and a
+    // scripted car cannot be the player's car. After the demo: the reaction comic, then the lose-the-cops phase.
+    void startMidtroDemo() {
+        midtroDemo_ = true;
+        spawnMidtroCars();
+        wait(116, [this] { takedownMidtroCar(1); });   // FrameEventCounter 0x74: cop car 1 taken down on screen
+        wait(180, [this] { takedownMidtroCar(2); });   // FrameEventCounter 0xb4: cop car 2 taken down on screen
+        wait(240, [this] { endMidtroDemo(); });        // the demo runs ~8 s, then hand back to the dialogue + mission
+    }
+
+    void endMidtroDemo() {
+        midtroDemo_ = false;
+        g_->seqCamera.active = false;   // release the chase camera back to the gameplay camera
+        // Takedown3 is the Ling reaction comic ("Get us out of here!"); Takedown2 is a separate establishing camera
+        // that does not frame the cars (eye at 488,-1079), so it is left out of the port's demo. Then lose the cops.
+        playSeq(kSeqMidtro3, [this] { cleanupMidtroCars(); loseCops(); });
+    }
+
+    // Dev-only: stage the takedown demo directly (normally reached by driving Kenny's car to Ling). Lets the demo
+    // cars + chase camera be seen without playing the whole mission up to that point.
+    void debugTrigger(Game& game) override {
+        g_ = &game;
+        game.stopSequence();   // cancel the normal mission's intro cutscene so only the demo plays
+        loadText(game.dataDir, "KEN_A10");
+        startMidtroDemo();
     }
 
     void missionHelp(int id, unsigned frames) {   // cContextHelp::DisplayMissionHelpKey(id, true, frames, true)
@@ -302,17 +352,11 @@ private:
             // its three camera shots while the FrameEventCounter takes the two cop cars down on screen (cop1 @116,
             // cop2 @180 ticks; SFX 624 @100/168 not ported). After the shots: clear the cars and start the
             // interactive lose-the-cops phase. (Each shot self-degrades if its .seq is absent.)
-            // The cops-tutorial midtro: Takedown0 meets Ling at her spot; then spawn + drive the demo cars and play
-            // the takedown-demo shots Takedown2/Takedown3 while the two cop cars are taken down on screen (ticks
-            // 116/180); clear the cars, then the interactive lose-the-cops phase.
-            playSeq(kSeqMidtro0, [this] {              // meet Ling
-                spawnMidtroCars();
-                wait(116, [this] { takedownMidtroCar(1); });   // FrameEventCounter 0x74
-                wait(180, [this] { takedownMidtroCar(2); });   // FrameEventCounter 0xb4
-                playSeq(kSeqMidtro2, [this] {          // takedown-demo camera shots film the driving cars
-                    playSeq(kSeqMidtro3, [this] { cleanupMidtroCars(); loseCops(); });
-                });
-            });
+            // The cops-tutorial midtro: Takedown0 meets Ling at her spot; then the takedown demo runs in real time --
+            // the demo cars spawn + drive, the cutscene camera chases the lead car (see startMidtroDemo / onFrame),
+            // the two cop cars are taken down on screen (ticks 116/180), then the Ling reaction comic + the
+            // interactive lose-the-cops phase.
+            playSeq(kSeqMidtro0, [this] { startMidtroDemo(); });   // meet Ling, then the real-time takedown demo
         });
     }
 

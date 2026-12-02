@@ -94,6 +94,7 @@ int main(int argc, char** argv) {
     int teleportFrame = -1;   // --teleport F:X:Y
     int swapGroup = -1, swapState = 0;   // --swap G:S: a building swap group's state (WorldImpl::SetSwapState)
     float teleportX = 0, teleportY = 0;
+    bool missionDemo = false;            // --mission-demo: jump the started mission straight to its dev set-piece
     const char* missionName = nullptr;   // --mission NAME: start this mission (kena01) at the start
     const char* sequenceName = nullptr;   // --seq NAME: play this cutscene sequence (CSS_*.seq) at the start
     const char* giveWeapons = nullptr;
@@ -105,6 +106,7 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--trace")) { trace = true; continue; }
         if (!strcmp(argv[i], "--play-movie")) { playMovie = true; continue; }
         if (!strcmp(argv[i], "--newgame")) { newGame = true; continue; }   // shot mode: start as Game::run does
+        if (!strcmp(argv[i], "--mission-demo")) { missionDemo = true; continue; }   // jump the --mission to its set-piece
         const char* option = argv[i];
         int values = 1;
         if (!strcmp(option, "--walk") || !strcmp(option, "--drive") || !strcmp(option, "--pos")) values = 2;
@@ -270,6 +272,7 @@ int main(int argc, char** argv) {
     if (startMoney >= 0) game.giveMoney((uint32_t)startMoney);
     if (sequenceName) game.startSequence(sequenceName);
     if (missionName) game.startMission(missionName);   // (it reports a missing file itself)
+    if (missionDemo && game.mission) game.mission->debugTrigger(game);   // dev: jump to the mission's set-piece
     else if (newGame) game.newGameOrLoad();
     if (swapGroup >= 0) game.world.swaps().setState(swapGroup, swapState);
     for (const char* p = giveWeapons; p && *p;) {
