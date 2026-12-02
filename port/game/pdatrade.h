@@ -13,14 +13,17 @@
 // player's money and the DrugMarket inventory. The header shows the wallet and the bag (held / 200 unit cap, Init's
 // SetPlayerCommodityCapacity is 50 for a dealer visit). SFX reuse the PDA open/scroll cues.
 //
-// The screen now draws the original's trade ART, found in game.pak by resource id (the game's filename->id map is
-// runtime, so a name search misses it; the pixels live at fixed ids, decoded by Assets_Texture -- 0xBEEF PNG pages):
-//   - 0xfb3: the open bin heaped with drug packages (the "open bag with the drugs"), drawn on the left;
-//   - 0xf94: a dealer portrait (the head), drawn on the right -- the per-dealer ethnic variant is a runtime pick, so
-//            one portrait stands in (a documented default, like the dealer-ped model stand-in);
-//   - 0xb3b: the drug-bag sprite sheet -- each drug's bagged product is cropped from it as the row's thumbnail.
-// Nothing is hand-drawn or invented: these are the game's own textures. Which bag image pairs with which drug is a
-// runtime/texture detail (like the name tints), so that one pairing is the port's own and is documented as such.
+// The screen draws the original's trade ART, found in game.pak by resource id (the game's filename->id map is runtime,
+// so a name search misses it; the pixels live at fixed ids, decoded by Assets_Texture -- 0xBEEF PNG pages):
+//   - 0x1038: a Liberty City skyline, the deal backdrop behind the dealer;
+//   - 0xf94:  a dealer portrait (the head) over the skyline -- the per-dealer ethnic variant is a runtime pick, so one
+//             portrait stands in (a documented default, like the dealer-ped model stand-in);
+//   - 0x1047: the open player bag (a RenderBg 512x1024 container texture), drawn on the left;
+//   - 0xafe:  the drug-icon sheet -- each drug's own icon (leaf/capsules/pressed-pills/blotter/syringe/razor) is the
+//             row's thumbnail; the drug names are drawn neutral (the icon carries the identity).
+// Nothing is hand-drawn, tinted or invented: these are the game's own textures. The container/portrait/skyline are
+// RenderBg textures whose cResHandle ids resolve at runtime (not in the .so), and the per-commodity icon index is
+// likewise runtime, so the specific ids + the drug->icon pairing are documented defaults from decoding game.pak.
 #pragma once
 #include "pda.h"
 #include "dealer.h"
@@ -45,10 +48,7 @@ public:
     static constexpr float kListX = 70.f, kListW = 884.f, kRowTop = 346.f, kRowHeight = 68.f;
 
     // Bind the market (owned by the orchestrator so prices/inventory persist), the name resolver and the wallet.
-    // drugColours (optional, may be null) points to 6 per-commodity accent colours from the real trade palette
-    // (Game::loadDrugColours); a 0 entry or a null pointer means "draw the drug name neutral".
-    void init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn,
-              const uint32_t* drugColours = nullptr);
+    void init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn);
     bool onLoad() override { return market_ != nullptr; }
     void onInput(const pda::Touch& t) override;
     void onRender(int width, int height) const override;
@@ -67,12 +67,7 @@ private:
     ctw::DrugMarket* market_ = nullptr;
     NameFn name_;
     Wallet wallet_;
-    const uint32_t* drugColours_ = nullptr;   // 6 per-commodity accent colours (or null); see init()
     int sel_ = 0;   // highlighted row (for keyboard/visual; touch acts on the row under the cursor)
-
-    // The drug name colour for commodity index i: its real-palette accent (drugColours_[i]) if available, else neutral.
-    // dim=true halves it for a sold-out offer row.
-    uint32_t nameColour(int i, uint32_t neutral, bool dim) const;
 };
 
 }  // namespace pdatrade

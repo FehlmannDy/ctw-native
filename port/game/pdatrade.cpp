@@ -12,10 +12,16 @@
 #include "pdatrade.h"
 #include "hud.h"
 #include "guiwnd.h"       // Gui::PlayHudSfx
-#include "gfx/assets.h"   // Assets_Texture / Assets_TextureSize: the real trade art from game.pak (0xBEEF PNG pages)
-#include <glad/gl.h>      // textured-quad blit for the dealer head / drug bags (same path as Pda's frame sprite)
 #include <algorithm>
 #include <string>
+// The texture blit for the deal art needs the engine's GL + resource loader. The self-contained unit test compiles this
+// TU without those include paths (no engine/SDL/renderer), so the art drawing is guarded on glad being reachable: the
+// game build draws the real textures; the test build compiles the same onRender as text-only (helpers become no-ops).
+#if __has_include(<glad/gl.h>)
+#include "gfx/assets.h"   // Assets_Texture / Assets_TextureSize: the real trade art from game.pak (0xBEEF PNG pages)
+#include <glad/gl.h>      // textured-quad blit for the dealer head / drug icons (same path as Pda's frame sprite)
+#define PDATRADE_HAS_GFX 1
+#endif
 
 namespace pdatrade {
 
@@ -28,23 +34,28 @@ constexpr float kColThumb = 0.f, kColName = 64.f, kColPrice = 560.f, kColHeld = 
 constexpr uint32_t kText = 0xE6ECF2FFu, kDim = 0x9AAAB4FFu, kSel = 0x203040FFu,
                    kBuy = 0x6FD08AFFu, kSell = 0xE07A6AFFu, kHdr = 0xB8BEC4FFu;
 
-// The real trade art, by game.pak resource id (see pdatrade.h). Assets_Texture decodes these to GL textures.
-constexpr int kTexBags = 0xb3b;   // the drug-bag sprite sheet (per-drug bagged products)
-constexpr int kTexFace = 0xf94;   // a dealer portrait (the head); per-dealer variant is runtime -> one default
-constexpr int kTexBg   = 0xfb3;   // the open bin heaped with drug packages (the "open bag with the drugs")
-// Sub-rects (pixels) within the 1024x1024 textures, read off the decoded sheets.
-constexpr float kBgRect[4]   = {4.f, 4.f, 424.f, 456.f};     // the open bin of drugs in kTexBg
+// The real trade art, by game.pak resource id (see pdatrade.h). Assets_Texture decodes these 0xBEEF PNG pages to GL
+// textures. The container bag + dealer portrait + skyline are RenderBg textures (RenderBags at 0x7518a0 blits 512x1024
+// cResHandle textures); the cResHandle ids resolve at runtime (not in the .so), so the exact per-dealer pick is a
+// documented default -- these are the real candidate textures found by decoding game.pak.
+constexpr int kTexBag   = 0x1047;  // the open player bag (512x1024; the RenderBg container art)
+constexpr int kTexDrugs = 0xafe;   // the drug-icon sheet (the real per-drug icons + the trade buttons)
+constexpr int kTexFace  = 0xf94;   // a dealer portrait (the head)
+constexpr int kTexCity  = 0x1038;  // a Liberty City skyline (the deal backdrop behind the dealer)
+// Sub-rects (pixels) within the textures, read off the decoded sheets.
+constexpr float kBagRect[4]  = {6.f, 6.f, 474.f, 612.f};     // the open bag in kTexBag (above its detached flap)
 constexpr float kFaceRect[4] = {34.f, 126.f, 528.f, 462.f};  // the dealer's head+torso in kTexFace
-// Each commodity's bagged-product rect in kTexBags, commodity order 0=Weed,1=Downers,2=Ecstasy,3=Acid,4=Heroin,5=Coke.
-// Which bag art the game pairs with which drug is a runtime/texture detail (like the name tints); this pairing is the
-// port's own, chosen from the distinct bagged products on the sheet, and is documented as such -- not the original's.
-constexpr float kDrugRect[6][4] = {
-    {322.f, 308.f, 170.f, 152.f},  // 0 Weed    -- green herb bag
-    {  0.f, 468.f, 132.f, 108.f},  // 1 Downers -- taped brick
-    {892.f, 308.f, 110.f, 152.f},  // 2 Ecstasy -- small green bag
-    {138.f, 468.f,  88.f, 108.f},  // 3 Acid    -- small white pouch
-    {312.f, 200.f,  98.f,  92.f},  // 4 Heroin  -- red-strapped brick
-    {  5.f, 308.f, 155.f, 152.f},  // 5 Coke    -- white powder bag
+constexpr float kCityRect[4] = {0.f, 150.f, 1024.f, 650.f};  // the skyline band of kTexCity
+// Each commodity's icon rect in kTexDrugs (0xafe), commodity order 0=Weed,1=Downers,2=Ecstasy,3=Acid,4=Heroin,5=Coke.
+// These ARE the game's own drug icons; the drug->icon pairing is the obvious visual one (leaf/capsules/pressed-pills/
+// blotter/syringe/razor) -- the exact per-commodity sprite index in the sheet resolves at runtime, so it is documented.
+constexpr float kDrugIcon[6][4] = {
+    {556.f, 596.f,  74.f, 62.f},  // 0 Weed    -- cannabis leaf
+    {426.f, 590.f,  86.f, 70.f},  // 1 Downers -- blue/white capsules
+    {686.f, 306.f,  80.f, 48.f},  // 2 Ecstasy -- pressed pills (gold discs)
+    {908.f, 314.f,  82.f, 74.f},  // 3 Acid    -- blotter (red star tab)
+    {428.f, 686.f,  78.f, 76.f},  // 4 Heroin  -- syringe
+    {652.f, 594.f, 100.f, 46.f},  // 5 Coke    -- razor blade
 };
 
 void sfx(int id, int vol = 0x7F) { if (Gui::PlayHudSfx) Gui::PlayHudSfx(id, vol); }
@@ -54,6 +65,7 @@ std::u16string u16num(long v) {
     return std::u16string(s.begin(), s.end());
 }
 
+#ifdef PDATRADE_HAS_GFX
 // Blit a sub-rect of a game.pak texture as a screen quad (dst in the PDA content space). Mirrors drawAlwaysLoadedSprite
 // in pda.cpp: bind the engine-cached GL texture, draw a UV quad; nothing is uploaded or drawn by hand here.
 void drawTex(int texId, const float src[4], float dx, float dy, float dw, float dh, float alpha = 1.f) {
@@ -74,20 +86,28 @@ void drawTex(int texId, const float src[4], float dx, float dy, float dw, float 
     glColor4f(1.f, 1.f, 1.f, 1.f);
 }
 
-// Blit src centred inside the box (bx,by,bw,bh), scaled to fit while preserving its aspect (the bagged products and the
-// bin have different proportions, so a fixed box would squash them).
+// Blit src centred inside the box (bx,by,bw,bh), scaled to fit while preserving its aspect (the icons and the bag have
+// different proportions, so a fixed box would squash them).
 void drawTexFit(int texId, const float src[4], float bx, float by, float bw, float bh, float alpha = 1.f) {
     if (src[2] <= 0.f || src[3] <= 0.f) return;
     const float s = std::min(bw / src[2], bh / src[3]);
     const float dw = src[2] * s, dh = src[3] * s;
     drawTex(texId, src, bx + (bw - dw) * 0.5f, by + (bh - dh) * 0.5f, dw, dh, alpha);
 }
+#else
+// Headless unit-test build (no engine GL / resource loader): the art blits are no-ops; onRender draws its text only.
+inline void drawTex(int, const float*, float, float, float, float, float = 1.f) {}
+inline void drawTexFit(int, const float*, float, float, float, float, float = 1.f) {}
+#endif
 
 // The deal "scene" both modes draw across the top: the open bin of drugs on the left, the dealer's head on the right,
 // and the wallet + bag total between them. heldStr is the mode-specific held/cap (or offer) line.
 void drawScene(long money, const std::u16string& heldStr) {
-    drawTexFit(kTexBg, kBgRect, 28.f, 62.f, 246.f, 252.f);     // "a gauche le sac ouvert avec les drogues"
-    drawTexFit(kTexFace, kFaceRect, 752.f, 58.f, 244.f, 258.f);// "la tete du dealer"
+    // The city skyline backdrop behind everything, dimmed by a scrim so the list text stays legible.
+    drawTex(kTexCity, kCityRect, 0.f, 58.f, 1024.f, 710.f);
+    Hud_Rect(0.f, 58.f, 1024.f, 710.f, 0x0A0E12C8u);
+    drawTexFit(kTexBag, kBagRect, 22.f, 60.f, 280.f, 300.f);     // "a gauche le sac ouvert" (the open player bag)
+    drawTexFit(kTexFace, kFaceRect, 742.f, 56.f, 252.f, 262.f);  // "la tete du dealer" over the skyline
     Hud_Text16(352.f, 120.f, 1.7f, kText, u"$" + u16num(money));
     Hud_Text16(352.f, 176.f, 1.1f, kDim, heldStr);
 }
@@ -102,28 +122,13 @@ void marker(float x, float y, bool up, uint32_t col) {
 }
 }  // namespace
 
-void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn,
-                    const uint32_t* drugColours) {
+void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn) {
     market_ = market;
     name_ = std::move(name);
     wallet_.m = std::move(money);
     wallet_.sp = std::move(spend);
     wallet_.ea = std::move(earn);
-    drugColours_ = drugColours;
     sel_ = 0;
-}
-
-// The real trade palette accent for commodity i (Game::loadDrugColours), or `neutral` when no colour is available.
-// A sold-out offer row is dimmed by halving each RGB channel (the alpha is kept).
-uint32_t TradeApp::nameColour(int i, uint32_t neutral, bool dim) const {
-    uint32_t c = neutral;
-    if (drugColours_ && i >= 0 && i < 6 && drugColours_[i] != 0)
-        c = drugColours_[i];
-    if (dim) {
-        const uint32_t r = ((c >> 24) & 0xFF) >> 1, g = ((c >> 16) & 0xFF) >> 1, b = ((c >> 8) & 0xFF) >> 1;
-        c = (r << 24) | (g << 16) | (b << 8) | (c & 0xFF);
-    }
-    return c;
 }
 
 void TradeApp::onInput(const pda::Touch& t) {
@@ -179,13 +184,12 @@ void TradeApp::onRender(int width, int height) const {
             const ctw::Commodity& c = market_->commodity(o.idx);
             const float y = kRowY + i * kRowH;
             if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
-            if (o.idx >= 0 && o.idx < 6)
-                drawTexFit(kTexBags, kDrugRect[o.idx], kX + kColThumb, y + 4.f, 52.f, 52.f,
-                           o.quantity > 0 ? 1.f : 0.45f);   // the drug's own bag image (dimmed when sold out)
-            const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
             const uint32_t rowCol = o.quantity > 0 ? kText : kDim;   // dim a sold-out offer
-            // The drug name carries its real-palette accent colour (dimmed when the offer is sold out).
-            Hud_Text16(kX + kColName, y + 8.f, 1.2f, nameColour(o.idx, kText, o.quantity == 0), name);
+            if (o.idx >= 0 && o.idx < 6)
+                drawTexFit(kTexDrugs, kDrugIcon[o.idx], kX + kColThumb, y + 4.f, 52.f, 52.f,
+                           o.quantity > 0 ? 1.f : 0.45f);   // the drug's real icon (dimmed when sold out)
+            const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
+            Hud_Text16(kX + kColName, y + 8.f, 1.2f, rowCol, name);   // neutral: the icon carries the drug identity
             Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, rowCol, u"$" + u16num(o.price));
             Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, rowCol, u16num(o.quantity) + u" left");
             if (o.quantity > 0) Hud_Text16(kX + kColName, y + 38.f, 0.85f, kBuy, u"< BUY");
@@ -208,10 +212,9 @@ void TradeApp::onRender(int width, int height) const {
         const float y = kRowY + i * kRowH;
         if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
         if (i < 6)
-            drawTexFit(kTexBags, kDrugRect[i], kX + kColThumb, y + 4.f, 52.f, 52.f);   // the drug's own bag image
+            drawTexFit(kTexDrugs, kDrugIcon[i], kX + kColThumb, y + 4.f, 52.f, 52.f);   // the drug's real icon (0xafe)
         const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
-        // The drug name carries its real-palette accent colour (Game::loadDrugColours); neutral if unavailable.
-        Hud_Text16(kX + kColName, y + 8.f, 1.2f, nameColour(i, kText, false), name);
+        Hud_Text16(kX + kColName, y + 8.f, 1.2f, kText, name);   // neutral: the icon carries the drug identity
         // Profit/loss marker + price tint for a held commodity: compare the current sell price against the average
         // price paid (cTradeApp::SetProfitLoss: cOffer+0 vs ccTradeInventory slot +0xa). Above cost = profit (green,
         // up), below = loss (red, down), equal or not held = neutral.
