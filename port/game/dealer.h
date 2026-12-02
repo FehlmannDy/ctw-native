@@ -71,6 +71,16 @@ struct InventorySlot {
     uint32_t totalPaid = 0;
 };
 
+// A dealer's BUY offer (cOffer, eOfferType==1: the dealer offers to sell this commodity to the player at a fixed
+// price, with a limited quantity). cTradeManager::AddTrade (0x008c4508) only ever creates type-1 offers; the port
+// models just that side (the mission dealer's stock), since the SELL side -- the player selling their own inventory
+// -- already runs through DrugMarket::sell at the market price. Mirrors cOffer's price(+0)/qty(+2)/itemIndex(+0x10).
+struct TradeOffer {
+    int idx = 0;          // commodity index (cOffer itemIndex): which drug the dealer is offering
+    uint16_t quantity = 0;// units still on offer; each buy decrements this (the mission completion gate hits 0)
+    int price = 0;        // the fixed unit price the player pays (cOffer +0)
+};
+
 class DrugMarket {
 public:
     // cInventory::AddCommodity limits: ids 0..10, and the total units held
@@ -137,6 +147,31 @@ public:
     // before seeding the Acid stash). No wallet effect; adjusts the held total.
     void clearHeld(int idx);
 
+    // --- Dealer BUY offers (cDealer type-1 list; the mission dealer's stock the player buys from) ---------------
+    // PDAImpl::AddTradeCommodity -> cTradeManager::AddTrade (0x008c4508) -> cDealer::AddOffer(type 1): offer the
+    // commodity at `price`; a repeat call for the same commodity ACCUMULATES the quantity and updates the price
+    // (AddOffer: qty += , price = ). Returns false only for an out-of-range idx.
+    bool addTrade(int idx, uint16_t quantity, int price);
+
+    // PDAImpl::GetTradeCommodityInfo -> cTradeManager::GetTrade (0x008c4648): the dealer's current offer for the
+    // commodity. Writes the remaining quantity / unit price (0 when there is no offer) and returns whether one
+    // exists. The mission gate compares the quantity against 0.
+    bool getTrade(int idx, uint16_t* quantity, int* price) const;
+    uint16_t tradeQuantity(int idx) const;   // just the remaining offered quantity (GetTrade outA)
+
+    // PDAImpl::ClearAllTrades -> cTradeManager::ClearTrades (0x008c347c): drop every offer (zeroes the qtys).
+    void clearTrades();
+
+    // Any offer still has stock -> the trade screen is in dealer-offer (buy-from-dealer) mode rather than the free
+    // market. Drives the trade app's render/input mode.
+    bool hasActiveOffers() const;
+    const std::vector<TradeOffer>& tradeOffers() const { return offers_; }
+
+    // Buy ONE unit of the dealer's offer for the commodity (cTradeManager::DoTrade type-1 buy path, qty 1 per tap):
+    // TakeMoney(price) + inventory += 1 (DrugMarket::buy), then clamped-decrement the offer quantity. Returns false
+    // (nothing bought, offer unchanged) if there is no offer/stock or the buy fails (no money / unit cap).
+    bool buyOffer(IWallet& wallet, int idx);
+
     // Held quantity / total units, for the trade UI and tests.
     uint16_t quantityOf(int idx) const;
     uint16_t heldTotal() const { return heldTotal_; }
@@ -165,7 +200,8 @@ private:
     std::vector<Commodity> market_;
     InventorySlot inventory_[kMaxCommodities];
     uint16_t heldTotal_ = 0;
-    bool frozen_ = false;   // WorldImpl::FreezeStockMarket: updatePrices skips while set
+    bool frozen_ = false;             // WorldImpl::FreezeStockMarket: updatePrices skips while set
+    std::vector<TradeOffer> offers_;  // the dealer's type-1 BUY offers (cDealer type-1 list)
 };
 
 } // namespace ctw

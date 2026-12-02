@@ -52,6 +52,18 @@ void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn
 
 void TradeApp::onInput(const pda::Touch& t) {
     if (!t.pressed || !market_) return;
+    // Dealer-offer mode (a mission opened the trade with cTradeManager::AddTrade offers): the screen is the dealer's
+    // BUY list, one row per offer, buy-only -- the whole row buys one unit (cTradeManager::DoTrade type-1).
+    const auto& offers = market_->tradeOffers();
+    if (!offers.empty()) {
+        if (t.x < kX || t.x > kX + kW) return;
+        const int row = (int)((t.y - kRowY) / kRowH);
+        if (row < 0 || row >= (int)offers.size()) return;
+        sel_ = row;
+        if (market_->buyOffer(wallet_, offers[row].idx)) sfx(0x145);   // bought one from the offer
+        else sfx(0x24d);                                               // refused (offer empty / no money / cap)
+        return;
+    }
     const int n = market_->commodityCount();
     if (n <= 0) return;
     if (t.x < kX || t.x > kX + kW) return;
@@ -75,8 +87,33 @@ void TradeApp::onRender(int width, int height) const {
     (void)height;
     if (!market_) return;
 
-    // Header: wallet + held-unit total against the inventory cap.
     const long money = wallet_.m ? wallet_.m() : 0;
+
+    // Dealer-offer mode: render the dealer's BUY list (name, offer price, quantity still on offer). A mission sets
+    // these via DrugMarket::addTrade; tapping a row buys one unit until the offer runs out (the mission's gate).
+    const auto& offers = market_->tradeOffers();
+    if (!offers.empty()) {
+        Hud_Text16(kX, 74.f, 1.4f, kText, u"$" + u16num(money));
+        Hud_Text16(kX + kColName, 118.f, 1.05f, kHdr, u"DRUG");
+        Hud_Text16(kX + kColPrice, 118.f, 1.05f, kHdr, u"PRICE");
+        Hud_Text16(kX + kColHeld, 118.f, 1.05f, kHdr, u"BUY");
+        Hud_Rect(kX, 142.f, kW, 2.f, kHdr);
+        for (int i = 0; i < (int)offers.size(); ++i) {
+            const ctw::TradeOffer& o = offers[i];
+            const ctw::Commodity& c = market_->commodity(o.idx);
+            const float y = kRowY + i * kRowH;
+            if (i == sel_) Hud_Rect(kX - 6.f, y - 2.f, kW + 12.f, kRowH - 6.f, kSel);
+            const std::u16string name = name_ ? name_(c.textTagId) : u16num(c.textTagId);
+            const uint32_t rowCol = o.quantity > 0 ? kText : kDim;   // dim a sold-out offer
+            Hud_Text16(kX + kColName, y + 8.f, 1.2f, rowCol, name);
+            Hud_Text16(kX + kColPrice, y + 8.f, 1.2f, rowCol, u"$" + u16num(o.price));
+            Hud_Text16(kX + kColHeld, y + 8.f, 1.2f, rowCol, u16num(o.quantity) + u" left");
+            if (o.quantity > 0) Hud_Text16(kX + kColName, y + 36.f, 0.85f, kBuy, u"< BUY");
+        }
+        return;
+    }
+
+    // Header: wallet + held-unit total against the inventory cap.
     Hud_Text16(kX, 74.f, 1.4f, kText, u"$" + u16num(money));
     Hud_Text16(kX + kColHeld - 120.f, 74.f, 1.2f, kDim,
                u16num(market_->heldTotal()) + u" / " + u16num(ctw::DrugMarket::kInventoryUnitCap));

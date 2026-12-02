@@ -133,6 +133,53 @@ void testKenA03InitSeedsAcidAndPinsPrice() {
     check(!m.addStock(-1, 1, 1) && !m.addStock(99, 1, 1), "addStock rejects out-of-range ids");
 }
 
+void testDealerBuyOffersKenA03SecondDeal() {
+    // cKEN_A03's second deal: the dealer OFFERS Coke at $5 (AddTradeCommodity(0x452, 5, 5) -> AddTrade -> AddOffer
+    // type 1). The player buys it; the deal completes when the offer quantity (GetTradeCommodityInfo) hits 0.
+    DrugMarket m;
+    m.addCommodity(0x448, DrugTier::Cheap, 15);
+    m.addCommodity(0x44a, DrugTier::Cheap, 20);
+    m.addCommodity(0x44c, DrugTier::Mid, 175);
+    m.addCommodity(0x44e, DrugTier::Mid, 190);
+    m.addCommodity(0x450, DrugTier::Expensive, 650);
+    int coke = m.addCommodity(0x452, DrugTier::Expensive, 725);   // index 5
+    check(coke == 5, "Coke is commodity index 5");
+    check(!m.hasActiveOffers(), "no offers before the deal opens");
+
+    FakeWallet w(1000);
+    check(m.addTrade(coke, 5, 5), "AddTrade offers 5 Coke at 5");
+    check(m.hasActiveOffers(), "the offer is active");
+    uint16_t q = 0; int p = 0;
+    check(m.getTrade(coke, &q, &p) && q == 5 && p == 5, "GetTrade reports qty 5, price 5");
+    check(m.getTrade(0, nullptr, nullptr) == false, "a commodity with no offer returns false");
+
+    // A repeat AddTrade accumulates the quantity and updates the price (cDealer::AddOffer: qty +=, price =).
+    check(m.addTrade(coke, 2, 6) && m.tradeQuantity(coke) == 7, "a second AddTrade accumulates to 7");
+    m.clearTrades();
+    check(!m.hasActiveOffers() && m.tradeQuantity(coke) == 0, "ClearTrades drops the offer");
+
+    // Re-open with the real deal and buy it out one tap at a time.
+    m.addTrade(coke, 5, 5);
+    int cash = w.cash;
+    for (int i = 5; i > 0; --i) {
+        check(m.buyOffer(w, coke), "buyOffer succeeds while stock remains");
+        check(m.tradeQuantity(coke) == (uint16_t)(i - 1), "the offer quantity decrements by one");
+    }
+    check(w.cash == cash - 25, "buying 5 Coke at 5 debits 25");
+    check(m.quantityOf(coke) == 5, "the 5 bought Coke are in inventory");
+    check(m.tradeQuantity(coke) == 0, "the offer is exhausted -> the deal completes");
+    check(!m.buyOffer(w, coke), "a buy past the offer fails (offer empty)");
+    check(!m.buyOffer(w, 0), "buyOffer on a commodity with no offer fails");
+
+    // A buy the player cannot afford leaves the offer untouched (DoTrade only decrements on a completed buy).
+    DrugMarket m2;
+    int c2 = m2.addCommodity(0x452, DrugTier::Expensive, 725);
+    FakeWallet broke(3);
+    m2.addTrade(c2, 2, 5);
+    check(!m2.buyOffer(broke, c2), "a buy with no money fails");
+    check(m2.tradeQuantity(c2) == 2 && broke.cash == 3, "the offer and the wallet are untouched on a failed buy");
+}
+
 void testSellCreditsMoneyAndReducesInventory() {
     DrugMarket m;
     int idx = m.addCommodity(0x448, DrugTier::Cheap, 50);
@@ -264,6 +311,7 @@ int main() {
     testBuyRejectedWhenBroke();
     testStashCapEnforced();
     testKenA03InitSeedsAcidAndPinsPrice();
+    testDealerBuyOffersKenA03SecondDeal();
     testSellCreditsMoneyAndReducesInventory();
     testAveragePaidTracksCostBasis();
     testSellClampsToHeld();

@@ -171,4 +171,69 @@ int DrugMarket::bustUpperBound(int dealValue) {
     return 3;                      //        -> 1-in-4
 }
 
+// --- Dealer BUY offers (cDealer type-1 list) ------------------------------------------------------------------
+
+// cTradeManager::AddTrade (0x008c4508) -> cDealer::AddOffer(type 1) (0x008c2328): add the dealer's offer for a
+// commodity. AddOffer writes the price (+0x00) and ACCUMULATES the quantity (+0x02 += qty); a fresh commodity starts
+// a new slot. The binary gates on the cTradeItem allowTradeFlag (+0x0b); the port does not model the cTradeItem
+// allow table -- a mission that calls AddTradeCommodity always intends the offer, so the offer is added directly.
+bool DrugMarket::addTrade(int idx, uint16_t quantity, int price) {
+    if (idx < 0 || idx >= static_cast<int>(market_.size()))
+        return false;
+    for (TradeOffer& o : offers_)
+        if (o.idx == idx) {
+            o.quantity = static_cast<uint16_t>(o.quantity + quantity);   // AddOffer: qty +=
+            o.price = price;                                             // AddOffer: price =
+            return true;
+        }
+    offers_.push_back(TradeOffer{idx, quantity, price});
+    return true;
+}
+
+// cTradeManager::GetTrade (0x008c4648): outA = offer quantity (+0x02), outB = offer price (+0x00); both 0 and the
+// return false when the commodity has no offer.
+bool DrugMarket::getTrade(int idx, uint16_t* quantity, int* price) const {
+    if (quantity) *quantity = 0;
+    if (price) *price = 0;
+    for (const TradeOffer& o : offers_)
+        if (o.idx == idx) {
+            if (quantity) *quantity = o.quantity;
+            if (price) *price = o.price;
+            return true;
+        }
+    return false;
+}
+
+uint16_t DrugMarket::tradeQuantity(int idx) const {
+    uint16_t q = 0;
+    getTrade(idx, &q, nullptr);
+    return q;
+}
+
+// cTradeManager::ClearTrades (0x008c347c): zeroes every offer's quantity. The port drops the list.
+void DrugMarket::clearTrades() { offers_.clear(); }
+
+bool DrugMarket::hasActiveOffers() const {
+    for (const TradeOffer& o : offers_)
+        if (o.quantity > 0)
+            return true;
+    return false;
+}
+
+// cTradeManager::DoTrade type-1 BUY path (0x008c3534), one unit per tap: buy() does the TakeMoney(price) + inventory
+// += 1 (and the affordability / unit-cap checks); on success, clamped-decrement the offer quantity (@0x8c385c:
+// qty = qty>1 ? qty-1 : 0) -- the mission completion gate driver. A failed buy leaves the offer untouched.
+bool DrugMarket::buyOffer(IWallet& wallet, int idx) {
+    for (TradeOffer& o : offers_)
+        if (o.idx == idx) {
+            if (o.quantity == 0)
+                return false;
+            if (!buy(wallet, idx, 1, o.price))
+                return false;
+            o.quantity = static_cast<uint16_t>(o.quantity - 1);
+            return true;
+        }
+    return false;
+}
+
 } // namespace ctw

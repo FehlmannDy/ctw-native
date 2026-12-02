@@ -21,20 +21,23 @@
 //     0x37 trade screen. The first deal sells commodity 0x44e (Acid), seeded into the stash in Init.
 //   CheckWhetherTradingDone (0x00acf9f8): GetPlayerInventoryCommodityInfo(0x44e); when the held quantity hits 0 the
 //     first deal is complete -> DoMidtro1 (0x00acfc7c).
-//
-// The full mission after the first deal is now traced (DoMidtro1 security-camera cutscene -> MidtroFinished
-// [SetMaxWantedLevel(6), dealIndex=1] -> Kenny's email -> the SECOND deal [Coke 0x452] -> DoMidtro2 cop AMBUSH ->
-// drive to the safehouse and stash the Coke -> Passed), but several of its pieces need port systems that do not exist
-// yet, so this port stops at the DoMidtro1 boundary rather than fake them.
+//   MidtroFinished (0x00ad0b18): SetMaxWantedLevel(6); dealer WalkAway; dealIndex=1.
+//   SECOND deal (dealIndex 1, Coke 0x452): SetupDrugDeal spawns the dealer at deal-table[1] (619.59, 436.01);
+//     StartTrade (0x00acf6c0): AddTradeCommodity(0x452, qty = GetMoney>24?5:1, price 5) + ActivateTradeApp(style 1);
+//     the dealer OFFERS the Coke (cDealer type-1 BUY offer -- ported in DrugMarket::addTrade). Done when the offer is
+//     bought out (GetTradeCommodityInfo(0x452) qty == 0) -> DoMidtro2 (0x00acfe94).
 //
 // NOT PORTED (boundaries, documented -- not faked):
-//   - DoMidtro1 (0x00acfc7c) onward: the Midtro1a.seq security-camera cutscene + MidtroFinished; the SECOND deal needs
-//     the dealer-offer trade mode (cTradeManager::AddTradeCommodity / GetTradeCommodityInfo -- a dealer offering a
-//     fixed stock at a set price), which the port's market-only trade app does not implement; the DoMidtro2 ambush
-//     needs cMissionCop (scripted cop cars with armed cop peds that attack); and the finish needs the safehouse
-//     drug-stash mechanic. Each is more than this task; the first deal ends at firstDealDone.
-//   - The exact dealer model behind WorldImpl::CreatePed(7,0) (chosen inside CreatePed; not traced) -- a generic male
-//     puppet stands in at the right spot.
+//   - The two .seq cutscenes: DoMidtro1 Midtro1a.seq (security camera) and DoMidtro2 Midtro2.seq. `playSeq` is
+//     kena10-local, and the hash-keyed .seq cannot be confirmed present for kena03, so they are skipped (the state
+//     changes they bracket -- SetMaxWantedLevel(6) -- are applied).
+//   - Kenny's email interlude between the deals: ShowEmail / WaitForEmailToBeRead / EmailNowRead. Game::sendEmail
+//     exists but the HasEmailBeenRead read-gate is not ported, so the email + UnlockTradeStatsApp(1) are skipped.
+//   - The DoMidtro2 cop AMBUSH needs cMissionCop (scripted cop cars with armed cop peds); the finish needs the
+//     safehouse drug-stash mechanic (CheckPlayerHasStashedTheDrugs) + the mission pass. The port stops once the Coke
+//     is bought (the DoMidtro2 boundary).
+//   - The exact dealer model behind WorldImpl::CreatePed(7,0)/CreatePed(1,2) (chosen inside CreatePed; not traced) --
+//     a generic male puppet stands in at the right spot.
 //   - SetAmbientCopPercentageMultiplier(0) and SuppressContextHelp(1) (no port API). The "go to the dealer" objective
 //     GXT (the GPS route + bag blip + the 0x164 prompt guide the player instead).
 #include "mission.h"
@@ -52,13 +55,17 @@ enum { kDealerBlip = 1 };   // our blip id (distinct), not a game value
 // eMission id 0x3B3 (inferred, cKEN_A03). The save slot is pending (the mission pass is not ported yet).
 constexpr int kKenA03Id = 0x3B3;
 
-// Deal-location table @0x004963c0 (4 x {x,y,z} Q20.12, z=0); the first deal uses entry [0].
-const int32_t kDeal0[3] = {fx(211.0f), fx(466.0f), 0};
+// Deal-location table @0x004963c0 (4 x {x,y,z} Q20.12, z=0). Deal 0 uses entry [0], deal 1 (Coke) entry [1].
+const int32_t kDeal0[3] = {fx(211.0f), fx(466.0f), 0};                 // 0x000d3000, 0x001d2000 = (211.0, 466.0)
+const int32_t kDeal1[3] = {0x0026b970, 0x001b4028, 0};                 // (619.59, 436.01): the Coke dealer
 
 constexpr int kAcid              = 3;   // commodity 0x44e = Acid = drug index 3 (game.cpp market order)
+constexpr int kCoke              = 5;   // commodity 0x452 = Coke = drug index 5
 constexpr int kStashQty          = 5;   // AddCommodityToStashInventory(0x44e, 5, ...) -- verified in Init
 constexpr int kAcidSeedPrice     = 20;  // AddCommodityToStashInventory price 0x14=20: the stash cost basis
 constexpr int kAcidStandardPrice = 25;  // SetStandardPrice(0x44e, 0x19=25): Acid's pinned sell price for the deal
+constexpr int kCokeOfferPrice    = 5;   // AddTradeCommodity(0x452, qty, 5): the dealer's Coke offer price
+constexpr int kMaxWantedMidtro   = 6;   // MidtroFinished SetMaxWantedLevel(6)
 
 constexpr int   kHelpTrade        = 0x164;    // DisplayHelp "Touch here to trade with this dealer."
 constexpr int   kObjLeaveCar      = 0x54c;    // LeaveCar DisplayObjective
@@ -134,23 +141,72 @@ private:
         when([this] { return g_->drugMarket().quantityOf(kAcid) == 0; }, [this] { firstDealDone(); });
     }
 
-    void firstDealDone() {   // DoMidtro1 0x00acfc7c boundary (see header): the first deal is sold off.
+    void firstDealDone() {   // the first deal is sold off -> MidtroFinished (the midtro1 cutscene is a boundary).
+        g_->closePda();      // the deal ends: the trade screen closes (the original fades to the DoMidtro1 cutscene)
         g_->removeBlip(kDealerBlip);
         g_->gps.clearScripted(true);
+        if (dealerUid_) { g_->peds.removePuppet(*g_, dealerUid_); dealerUid_ = 0; }   // cMissionDealer::WalkAway
         dealDone_ = true;
-        // The mission stops here rather than fake the midtro cutscene + cop ambush + the second deal + the pass.
+        g_->wanted.setMaxLevel(kMaxWantedMidtro);   // MidtroFinished (0x00ad0b18): SetMaxWantedLevel(6)
+        // Not ported (boundaries): DoMidtro1 Midtro1a.seq security-camera cutscene; Kenny's email (ShowEmail /
+        // WaitForEmailToBeRead -- the HasEmailBeenRead read-gate is not ported) + UnlockTradeStatsApp(1). The port
+        // continues to the second deal (dealIndex 1), the next portable beat.
+        setupSecondDeal();
+    }
+
+    void setupSecondDeal() {   // SetupDrugDeal 0x00ace68c (dealIndex 1): the Coke dealer at deal-table[1].
+        dealerUid_ = g_->peds.spawnPuppet(*g_, kDeal1, 0, 0, 4, 4);
+        if (Pedestrians::Ped* p = g_->peds.find(dealerUid_)) {
+            p->puppet.target[0] = kDeal1[0]; p->puppet.target[1] = kDeal1[1]; p->puppet.target[2] = kDeal1[2];
+        }
+        g_->addBlip(kDeal1, 0xFFFFFFFFu, kDealerBlip, 4);
+        for (RadarBlip& b : g_->blips)
+            if (b.id == kDealerBlip) {
+                b.sprite = kDealerBagSprite; b.palette = kDealerBlipPalette;
+                b.markerColour = (uint8_t)(kDealerBlipPalette - 5); b.longRange = false;
+                break;
+            }
+        g_->gps.plot(*g_, kDeal1, false);
+        // Reach the 8.0u area on foot -> the trade prompt (same 0x164 help as the first deal).
+        when([this] { return onFoot() && nearPt(kDeal1, kDealRadius); }, [this] {
+            g_->hudText.displayHelp(g_->mainText(kHelpTrade), 0, true, false, [this] { startCokeTrade(); });
+        });
+    }
+
+    void startCokeTrade() {   // StartTrade 0x00acf6c0 (dealIndex 1): AddTradeCommodity(0x452, qty, 5) -> trade app.
+        g_->hudText.clearHelp();
+        // qty = GetMoney > 24 ? 5 : 1 (0x00acf6c0: cmp w0,#0x18; csinc w20,#5,wzr,gt).
+        const uint16_t qty = g_->money > 24 ? 5 : 1;
+        g_->drugMarket().addTrade(kCoke, qty, kCokeOfferPrice);   // the dealer offers the Coke (type-1 BUY offer)
+        g_->openPda((int)pda::kAppTrade);                         // ActivateTradeApp(0x3f9, eDealerStyle 1)
+        // CheckWhetherTradingDone 0x00acf9f8: done when the dealer's Coke offer is bought out
+        // (GetTradeCommodityInfo(0x452) qty == 0).
+        when([this] { return g_->drugMarket().tradeQuantity(kCoke) == 0; }, [this] { secondDealDone(); });
+    }
+
+    void secondDealDone() {   // DoMidtro2 0x00acfe94 boundary: the Coke is bought.
+        g_->closePda();       // the deal ends: the trade closes (the original fades to the DoMidtro2 cutscene)
+        g_->removeBlip(kDealerBlip);
+        g_->gps.clearScripted(true);
+        g_->drugMarket().clearTrades();
+        if (dealerUid_) { g_->peds.removePuppet(*g_, dealerUid_); dealerUid_ = 0; }
+        secondDealDone_ = true;
+        // Not ported (boundaries): DoMidtro2 Midtro2.seq cop AMBUSH (cMissionCop armed cop cars), the drive to the
+        // safehouse, CheckPlayerHasStashedTheDrugs (the drug-stash mechanic) and the mission pass.
     }
 
     void cleanup() {
         g_->removeBlip(kDealerBlip);
         g_->gps.clearScripted(true);
         g_->drugMarket().freezeMarket(false);   // restore normal price fluctuation on leaving the mission
+        g_->drugMarket().clearTrades();          // drop any lingering dealer offer
         if (dealerUid_) { g_->peds.removePuppet(*g_, dealerUid_); dealerUid_ = 0; }
     }
 
     Game* g_ = nullptr;
     uint32_t dealerUid_ = 0;
     bool dealDone_ = false;
+    bool secondDealDone_ = false;
 
 public:
     bool firstDealComplete() const { return dealDone_; }   // for the headless test
