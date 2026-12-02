@@ -100,6 +100,16 @@ inline void drawTexFit(int, const float*, float, float, float, float, float = 1.
 #endif
 
 constexpr float kBoxBg[4] = {0.f, 0.f, 359.f, 455.f};   // SS_Trade id36: the cDraggableButtonBox frame texture
+// cTradeQuantity overlay sprites in 0xafe (SS_Trade indices from the binary): the panel + the +/- and confirm/cancel.
+constexpr float kOverlayBg[4] = {360.f, 0.f, 319.f, 391.f};   // id37 panel
+constexpr float kSpPlus[4]    = {975.f, 188.f, 31.f, 31.f};   // id0  (cTradeQuantity Plus)
+constexpr float kSpMinus[4]   = {992.f, 292.f, 31.f, 31.f};   // id1  (cTradeQuantity Minus)
+constexpr float kSpConfirm[4] = {987.f,  33.f, 32.f, 28.f};   // id34 (Confirm)
+constexpr float kSpCancel[4]  = {975.f, 148.f, 47.f, 39.f};   // id35 (Cancel)
+
+bool inRect(const float r[4], float x, float y) {
+    return x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+}
 
 // The deal backdrop behind the two boxes: the city skyline (dimmed by a scrim) with the dealer's head up top, like the
 // original RenderBg layers. The two trade boxes (dealer offers / player inventory) draw over this.
@@ -141,28 +151,71 @@ void TradeApp::init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn
     sel_ = 0;
 }
 
+int TradeApp::maxQty() const {
+    if (!market_ || overlayIdx_ < 0) return 0;
+    if (overlaySell_) return (int)market_->quantityOf(overlayIdx_);   // you can sell at most what you hold
+    // Buy: the cTradeQuantity clamp = min(money/price, bag capacity remaining, dealer stock).
+    const int price = overlayOffer_ >= 0 ? market_->tradeOffers()[overlayOffer_].price
+                                         : market_->commodity(overlayIdx_).standardPrice;
+    const long money = wallet_.m ? wallet_.m() : 0;
+    int lim = price > 0 ? (int)(money / price) : 0;
+    const int cap = ctw::DrugMarket::kInventoryUnitCap - (int)market_->heldTotal();
+    if (cap < lim) lim = cap;
+    if (overlayOffer_ >= 0) {
+        const int stock = market_->tradeOffers()[overlayOffer_].quantity;
+        if (stock < lim) lim = stock;
+    }
+    return lim < 0 ? 0 : lim;
+}
+
+void TradeApp::commitOverlay() {
+    if (overlayIdx_ < 0 || !market_) { closeOverlay(); return; }
+    const int q = qty_;
+    bool ok = false;
+    if (overlaySell_) {
+        ok = market_->sell(wallet_, overlayIdx_, q, market_->commodity(overlayIdx_).standardPrice) > 0;
+    } else if (overlayOffer_ >= 0) {               // dealer-offer mode buys a unit at a time until the offer runs out
+        int done = 0;
+        for (int i = 0; i < q && market_->buyOffer(wallet_, overlayIdx_); ++i) ++done;
+        ok = done > 0;
+    } else {
+        ok = market_->buy(wallet_, overlayIdx_, q, market_->commodity(overlayIdx_).standardPrice);
+    }
+    sfx(ok ? 0x145 : 0x24d);
+    closeOverlay();
+}
+
 void TradeApp::onInput(const pda::Touch& t) {
     if (!t.pressed || !market_) return;
+
+    // While the quantity overlay is open it captures all input: +/- adjust, Confirm commits, Cancel closes.
+    if (overlayIdx_ >= 0) {
+        if (inRect(TradeApp::kMinusRect, t.x, t.y))      { if (qty_ > 1) { --qty_; sfx(0x144); } }
+        else if (inRect(TradeApp::kPlusRect, t.x, t.y))  { if (qty_ < maxQty()) { ++qty_; sfx(0x144); } }
+        else if (inRect(TradeApp::kConfirmRect, t.x, t.y)) commitOverlay();
+        else if (inRect(TradeApp::kCancelRect, t.x, t.y)) { sfx(0x24d); closeOverlay(); }
+        return;
+    }
+
     const auto& offers = market_->tradeOffers();
     const int dealerCell = cellAt(kDealerX, t.x, t.y);
     const int playerCell = cellAt(kPlayerX, t.x, t.y);
-    if (dealerCell >= 0) {            // the dealer box: BUY one unit of that offer / commodity
+    if (dealerCell >= 0) {            // the dealer box: open a BUY quantity overlay for that offer / commodity
         sel_ = dealerCell;
         if (!offers.empty()) {
-            if (dealerCell < (int)offers.size()) {
-                if (market_->buyOffer(wallet_, offers[dealerCell].idx)) sfx(0x145);   // bought from the offer
-                else sfx(0x24d);                                                      // refused
-            }
+            if (dealerCell < (int)offers.size() && offers[dealerCell].quantity > 0) {
+                overlayIdx_ = offers[dealerCell].idx; overlayOffer_ = dealerCell; overlaySell_ = false; qty_ = 1;
+                if (maxQty() < 1) { closeOverlay(); sfx(0x24d); } else sfx(0x145);
+            } else sfx(0x24d);
         } else if (dealerCell < market_->commodityCount()) {
-            const ctw::Commodity& c = market_->commodity(dealerCell);
-            if (market_->buy(wallet_, dealerCell, 1, c.standardPrice)) sfx(0x145);    // bought one
-            else sfx(0x24d);                                                          // refused (no money / cap)
+            overlayIdx_ = dealerCell; overlayOffer_ = -1; overlaySell_ = false; qty_ = 1;
+            if (maxQty() < 1) { closeOverlay(); sfx(0x24d); } else sfx(0x145);   // can't afford / bag full
         }
     } else if (playerCell >= 0 && offers.empty() && playerCell < market_->commodityCount()) {
-        sel_ = kBoxCells + playerCell;   // the player box: SELL one unit you hold
-        const ctw::Commodity& c = market_->commodity(playerCell);
-        if (market_->sell(wallet_, playerCell, 1, c.standardPrice) > 0) sfx(0x145);
-        else sfx(0x24d);                                                              // nothing held
+        sel_ = kBoxCells + playerCell;   // the player box: open a SELL quantity overlay (only if you hold some)
+        if (market_->quantityOf(playerCell) > 0) {
+            overlayIdx_ = playerCell; overlayOffer_ = -1; overlaySell_ = true; qty_ = 1; sfx(0x145);
+        } else sfx(0x24d);
     }
 }
 
@@ -199,6 +252,38 @@ void TradeApp::onRender(int width, int height) const {
         const int price = market_->commodity(i).standardPrice;
         drawCell(i, kPlayerX, i, u"x" + u16num(held), held > 0 ? (u"$" + u16num(price)) : std::u16string(),
                  held > 0 ? kText : kDim, kSell, held > 0 ? 1.f : 0.4f);
+    }
+
+    // The cTradeQuantity overlay, when a drug cell has been tapped: pick a quantity with +/-, see the cost (and the
+    // profit when selling), then Confirm (-> DoTrade) or Cancel. Positions are the real SS_Trade button rects.
+    if (overlayIdx_ >= 0 && overlayIdx_ < 6) {
+        Hud_Rect(0.f, 58.f, 1024.f, 710.f, 0x000000AAu);            // dim the two boxes behind
+        drawTex(kTexDrugs, kOverlayBg, 48.f, 104.f, 340.f, 404.f);  // the id37 quantity panel
+        drawTexFit(kTexDrugs, kDrugIcon[overlayIdx_], 150.f, 120.f, 120.f, 96.f);
+        Hud_Text16(96.f, 236.f, 2.0f, kText, u"x" + u16num(qty_));  // the chosen quantity, big
+
+        const int price = overlayOffer_ >= 0 ? offers[overlayOffer_].price
+                                             : market_->commodity(overlayIdx_).standardPrice;
+        const long total = (long)price * qty_;
+        Hud_Text16(96.f, 316.f, 1.3f, overlaySell_ ? kSell : kBuy,
+                   (overlaySell_ ? u"+$" : u"-$") + u16num(total));
+        if (overlaySell_) {   // the profit/loss vs the average price paid (cTradeApp::SetProfitLoss)
+            const long profit = ((long)price - market_->averagePaid(overlayIdx_)) * qty_;
+            Hud_Text16(96.f, 360.f, 1.0f, profit >= 0 ? kBuy : kSell,
+                       (profit >= 0 ? u"profit +$" : u"loss -$") + u16num(profit < 0 ? -profit : profit));
+        } else {
+            Hud_Text16(96.f, 360.f, 1.0f, kDim, u"max " + u16num(maxQty()));
+        }
+
+        // The +/- step buttons (sprites idx0/idx1) and Confirm/Cancel (idx34/idx35) at their real hit rects.
+        drawTexFit(kTexDrugs, kSpMinus, TradeApp::kMinusRect[0], TradeApp::kMinusRect[1], TradeApp::kMinusRect[2], TradeApp::kMinusRect[3]);
+        drawTexFit(kTexDrugs, kSpPlus,  TradeApp::kPlusRect[0],  TradeApp::kPlusRect[1],  TradeApp::kPlusRect[2],  TradeApp::kPlusRect[3]);
+        drawTexFit(kTexDrugs, kSpConfirm, TradeApp::kConfirmRect[0], TradeApp::kConfirmRect[1], TradeApp::kConfirmRect[2], TradeApp::kConfirmRect[3]);
+        drawTexFit(kTexDrugs, kSpCancel,  TradeApp::kCancelRect[0],  TradeApp::kCancelRect[1],  TradeApp::kCancelRect[2],  TradeApp::kCancelRect[3]);
+        Hud_Text16(TradeApp::kConfirmRect[0] + 4.f, TradeApp::kConfirmRect[1] + TradeApp::kConfirmRect[3] + 2.f, 0.85f,
+                   kBuy, overlaySell_ ? u"SELL" : u"BUY");
+        Hud_Text16(TradeApp::kCancelRect[0] + 4.f, TradeApp::kCancelRect[1] + TradeApp::kCancelRect[3] + 2.f, 0.85f,
+                   kDim, u"CANCEL");
     }
 }
 

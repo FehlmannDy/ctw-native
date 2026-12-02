@@ -42,6 +42,14 @@ pda::Touch sellTap(int d) {
     t.y = TradeApp::cellCY(d);
     return t;
 }
+// A tap at the centre of one of the overlay's +/-/confirm/cancel rects.
+pda::Touch rectTap(const float r[4]) {
+    pda::Touch t;
+    t.down = t.pressed = true;
+    t.x = r[0] + r[2] * 0.5f;
+    t.y = r[1] + r[3] * 0.5f;
+    return t;
+}
 }  // namespace
 
 int main() {
@@ -60,34 +68,49 @@ int main() {
              [&](uint32_t a) { int64_t v = (int64_t)cash - (int64_t)a; cash = v < 0 ? 0 : (int32_t)v; },
              [&](uint32_t a) { int64_t v = (int64_t)cash + (int64_t)a; cash = v > 99999999 ? 99999999 : (int32_t)v; });
 
-    // --- Tapping the cheap drug's DEALER cell buys one unit: debits 15 and adds one to the bag. ---
+    // --- Tapping the cheap drug's DEALER cell opens the quantity overlay; Confirm buys the chosen amount. A plain
+    //     open+Confirm with the default quantity 1 debits 15 and adds one to the bag. ---
     app.onInput(buyTap(cheap));
+    assert(cash == 1000 && market.quantityOf(cheap) == 0);   // opening the overlay buys nothing yet
+    app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == 985);
     assert(market.quantityOf(cheap) == 1);
     assert(market.heldTotal() == 1);
 
-    // --- Buying one mid unit debits 175. ---
+    // --- The +/- buttons change the quantity: buy TWO mid units (open, +1, Confirm) debits 350. ---
     app.onInput(buyTap(mid));
-    assert(cash == 985 - 175);
-    assert(market.quantityOf(mid) == 1);
+    app.onInput(rectTap(TradeApp::kPlusRect));    // quantity 1 -> 2
+    app.onInput(rectTap(TradeApp::kConfirmRect));
+    assert(cash == 985 - 350);
+    assert(market.quantityOf(mid) == 2);
+    assert(market.heldTotal() == 3);
+
+    // --- Selling: tapping the cheap drug's PLAYER cell + Confirm credits 15 and empties that slot. ---
+    app.onInput(sellTap(cheap));
+    app.onInput(rectTap(TradeApp::kConfirmRect));
+    assert(cash == 985 - 350 + 15);
+    assert(market.quantityOf(cheap) == 0);
     assert(market.heldTotal() == 2);
 
-    // --- Tapping the cheap drug's PLAYER cell sells the held unit: credits 15 and empties that slot. ---
-    app.onInput(sellTap(cheap));
-    assert(cash == 985 - 175 + 15);
-    assert(market.quantityOf(cheap) == 0);
-    assert(market.heldTotal() == 1);
-
-    // --- Selling a drug you hold none of is a no-op (no money moved). ---
+    // --- Selling a drug you hold none of does not even open the overlay (a following Confirm is a no-op). ---
     int32_t before = cash;
     app.onInput(sellTap(cheap));
+    app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == before);
     assert(market.quantityOf(cheap) == 0);
 
-    // --- A buy the wallet can't afford leaves money and inventory unchanged. ---
+    // --- Cancel discards the overlay without trading. ---
+    app.onInput(buyTap(cheap));
+    app.onInput(rectTap(TradeApp::kPlusRect));
+    app.onInput(rectTap(TradeApp::kCancelRect));
+    assert(cash == before);
+    assert(market.quantityOf(cheap) == 0);
+
+    // --- A buy the wallet can't afford never opens the overlay (max quantity 0); a Confirm then does nothing. ---
     cash = 10;  // < 175
     const uint16_t midQ = market.quantityOf(mid);
     app.onInput(buyTap(mid));
+    app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == 10);
     assert(market.quantityOf(mid) == midQ);
 

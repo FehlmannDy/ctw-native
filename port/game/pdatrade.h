@@ -78,7 +78,17 @@ private:
     ctw::DrugMarket* market_ = nullptr;
     NameFn name_;
     Wallet wallet_;
-    int sel_ = 0;   // highlighted row (for keyboard/visual; touch acts on the row under the cursor)
+    int sel_ = 0;   // highlighted cell (visual)
+
+    // The cTradeQuantity overlay state: tapping a drug cell opens it to choose how many units to trade before Confirm
+    // commits (cTradeQuantity 0x7d2334 / QuantityConfirm_OnClick 0x74eb88 -> Transfer -> DoTrade). -1 = no overlay.
+    int overlayIdx_ = -1;      // the commodity index the overlay is trading
+    int overlayOffer_ = -1;    // the dealer-offer slot (>=0) in offer mode, else -1 (free-market)
+    bool overlaySell_ = false; // the overlay is a SELL (player box) vs a BUY (dealer box)
+    int qty_ = 1;              // the chosen quantity (clamped to [1, maxQty])
+    int maxQty() const;        // the Transfer clamp: money / bag capacity / dealer stock (buy) or held (sell)
+    void commitOverlay();      // run the buy/sell for qty_ units, then close
+    void closeOverlay() { overlayIdx_ = overlayOffer_ = -1; qty_ = 1; }
 };
 
 }  // namespace pdatrade
