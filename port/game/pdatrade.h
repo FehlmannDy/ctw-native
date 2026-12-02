@@ -42,15 +42,13 @@ public:
 
     explicit TradeApp(int appId) : pda::PdaApp(appId) {}
 
-    // The deal flows through modes like the original: a landing screen (the dealer's portrait + his line, with a Sell
-    // choice top-left and a Buy choice top-right), then one grid at a time -- Sell shows YOUR bag + the drugs you hold,
-    // Buy shows the DEALER's open bag + the drugs he offers -- with the quantity overlay on top when a drug is picked.
-    enum class Mode { Landing, Buy, Sell };
-
     // Real cBaseTradeApp layout in the 1024x768 trade space, recovered from the binary (cBaseTradeApp 0x74e744 /
-    // cTradeApp::Init 0x7cd624): two cDraggableButtonBox grids, each 2 columns x 3 rows of 180x152 cells. The LEFT box
-    // (origin x=90) = the dealer's offers (buy); the RIGHT box (origin x=655) = the player's held inventory (sell).
-    // Public so the test can aim a Touch at a drug cell; tapping a cell opens the quantity overlay for that drug.
+    // cTradeApp::Init 0x7cd624): TWO cDraggableButtonBox grids side by side, each 2 columns x 3 rows of 180x152 cells.
+    // The LEFT box (origin x=90) = the dealer's goods (buy); the RIGHT box (origin x=655) = the player's held inventory
+    // (sell). Trading moves items between the boxes (the original is drag-and-drop; the port taps a cell to open the
+    // quantity overlay for that drug, which commits the same cTradeManager::DoTrade). The two column captions are
+    // PDAText 0x174 (left, dealer) and 0x173 (right, your bag); the funds line is GlobalText 0x100. Public so the test
+    // can aim a Touch at a drug cell.
     static constexpr float kBoxY = 192.f, kCellW = 180.f, kCellH = 152.f;
     static constexpr float kDealerX = 90.f, kPlayerX = 655.f;
     static constexpr int kCols = 2, kRows = 3, kBoxCells = kCols * kRows;
@@ -63,16 +61,12 @@ public:
     static constexpr float kConfirmRect[4] = {96.f, 430.f, 110.f, 60.f}; // sprite idx34 (Confirm -> Transfer/DoTrade)
     static constexpr float kCancelRect[4]  = {235.f, 430.f, 110.f, 60.f};// sprite idx35 (Cancel)
 
-    // Landing-screen hit rects (1024x768 space): Sell top-left, Buy top-right; Back (to the landing) in buy/sell.
-    static constexpr float kSellBtn[4] = {40.f, 66.f, 320.f, 64.f};
-    static constexpr float kBuyBtn[4]  = {664.f, 66.f, 320.f, 64.f};
-    static constexpr float kBackBtn[4] = {24.f, 16.f, 150.f, 52.f};
-
     // Bind the market (owned by the orchestrator so prices/inventory persist), the name resolver and the wallet.
     void init(ctw::DrugMarket* market, NameFn name, MoneyFn money, SpendFn spend, EarnFn earn);
-    // The dealer's greeting line on the landing screen (a GXT string the caller resolves). Empty = draw none.
+    // The dealer's comment line (cTradeApp::DisplayDealerComment: a random DEA_* app-text line, the GXT resolved by the
+    // caller). Empty = draw none (no invented text).
     void setDealerLine(std::u16string line) { dealerLine_ = std::move(line); }
-    bool onLoad() override { mode_ = Mode::Landing; closeOverlay(); return market_ != nullptr; }
+    bool onLoad() override { closeOverlay(); return market_ != nullptr; }
     void onInput(const pda::Touch& t) override;
     void onRender(int width, int height) const override;
     bool fullScreen() const override { return true; }   // the deal takes the whole screen, no PDA taskbar/chrome
@@ -91,8 +85,7 @@ private:
     ctw::DrugMarket* market_ = nullptr;
     NameFn name_;
     Wallet wallet_;
-    Mode mode_ = Mode::Landing;   // the landing / buy-grid / sell-grid screen
-    std::u16string dealerLine_;   // the dealer's greeting (GXT string set by the caller); empty = none
+    std::u16string dealerLine_;   // the dealer's comment (GXT string set by the caller); empty = none
     int sel_ = 0;   // highlighted cell (visual)
 
     // The cTradeQuantity overlay state: tapping a drug cell opens it to choose how many units to trade before Confirm

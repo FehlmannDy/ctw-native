@@ -191,33 +191,27 @@ void TradeApp::onInput(const pda::Touch& t) {
         return;
     }
 
-    // The landing screen: choose Sell (top-left) or Buy (top-right).
-    if (mode_ == Mode::Landing) {
-        if (inRect(TradeApp::kSellBtn, t.x, t.y))      { mode_ = Mode::Sell; sfx(0x145); }
-        else if (inRect(TradeApp::kBuyBtn, t.x, t.y))  { mode_ = Mode::Buy;  sfx(0x145); }
-        return;
-    }
-
-    // A buy/sell grid: Back returns to the landing; a drug cell opens its quantity overlay. The single grid sits at the
-    // dealer-box origin.
-    if (inRect(TradeApp::kBackBtn, t.x, t.y)) { mode_ = Mode::Landing; sfx(0x144); return; }
-    const int cell = cellAt(kDealerX, t.x, t.y);
-    if (cell < 0) return;
-    sel_ = cell;
+    // Two boxes side by side: a tap on the LEFT (dealer) box opens a BUY quantity overlay for that drug; a tap on the
+    // RIGHT (player) box opens a SELL overlay for a drug you hold. Both commit through cTradeManager::DoTrade, like the
+    // original's drag between the boxes.
     const auto& offers = market_->tradeOffers();
-    if (mode_ == Mode::Buy) {
+    const int dealerCell = cellAt(kDealerX, t.x, t.y);
+    const int playerCell = cellAt(kPlayerX, t.x, t.y);
+    if (dealerCell >= 0) {            // the dealer box: BUY that offer / commodity
+        sel_ = dealerCell;
         if (!offers.empty()) {
-            if (cell < (int)offers.size() && offers[cell].quantity > 0) {
-                overlayIdx_ = offers[cell].idx; overlayOffer_ = cell; overlaySell_ = false; qty_ = 1;
+            if (dealerCell < (int)offers.size() && offers[dealerCell].quantity > 0) {
+                overlayIdx_ = offers[dealerCell].idx; overlayOffer_ = dealerCell; overlaySell_ = false; qty_ = 1;
                 if (maxQty() < 1) { closeOverlay(); sfx(0x24d); } else sfx(0x145);
             } else sfx(0x24d);
-        } else if (cell < market_->commodityCount()) {
-            overlayIdx_ = cell; overlayOffer_ = -1; overlaySell_ = false; qty_ = 1;
+        } else if (dealerCell < market_->commodityCount()) {
+            overlayIdx_ = dealerCell; overlayOffer_ = -1; overlaySell_ = false; qty_ = 1;
             if (maxQty() < 1) { closeOverlay(); sfx(0x24d); } else sfx(0x145);   // can't afford / bag full
         }
-    } else {   // Mode::Sell: only a drug you actually hold opens the overlay
-        if (cell < market_->commodityCount() && market_->quantityOf(cell) > 0) {
-            overlayIdx_ = cell; overlayOffer_ = -1; overlaySell_ = true; qty_ = 1; sfx(0x145);
+    } else if (playerCell >= 0 && offers.empty() && playerCell < market_->commodityCount()) {
+        sel_ = kBoxCells + playerCell;   // the player box: SELL a drug you hold
+        if (market_->quantityOf(playerCell) > 0) {
+            overlayIdx_ = playerCell; overlayOffer_ = -1; overlaySell_ = true; qty_ = 1; sfx(0x145);
         } else sfx(0x24d);
     }
 }
@@ -235,62 +229,45 @@ void TradeApp::onRender(int width, int height) const {
     drawTex(kTexCity, kCityRect, 0.f, 0.f, 1024.f, 768.f);
     Hud_Rect(0.f, 0.f, 1024.f, 768.f, 0x0C1016D2u);
 
-    // The landing screen: the dealer fills the view and "speaks" (his line is a runtime GXT string); the player picks
-    // Sell (the left choice) or Buy (the right choice). Choosing one slides the portrait aside and opens that grid.
-    if (mode_ == Mode::Landing) {
-        // The dealer fills the view. His greeting line sits top-left; it is a runtime GXT string (the dealer's dialogue),
-        // bound via setDealerLine() -- not drawn when unset (no invented text).
-        drawTexFit(kTexFace, kFaceRect, 270.f, 96.f, 484.f, 584.f);   // bigger, near full-height portrait
-        if (!dealerLine_.empty()) Hud_Text16(40.f, 150.f, 1.15f, kText, dealerLine_);
-        Hud_Rect(kSellBtn[0], kSellBtn[1], kSellBtn[2], kSellBtn[3], 0x18324BC8u);
-        Hud_Rect(kBuyBtn[0],  kBuyBtn[1],  kBuyBtn[2],  kBuyBtn[3],  0x18324BC8u);
-        Hud_Text16(kSellBtn[0] + 20.f, kSellBtn[1] + 20.f, 1.5f, kSell, u"< SELL");
-        Hud_Text16(kBuyBtn[0]  + 150.f, kBuyBtn[1] + 20.f, 1.5f, kBuy,  u"BUY >");
-        Hud_Text16(kDealerX, 700.f, 1.1f, kDim, u"$" + u16num(money));
-        return;
-    }
-
-    const bool buy = mode_ == Mode::Buy;
-    const bool offerMode = buy && !offers.empty();
-
-    // A chosen mode: the open bag art behind the grid (your own open bag when selling, the dealer's open green bin when
-    // buying), the single 2x3 grid frame (SS_Trade id36) on the left, and the dealer portrait slid to the right.
-    if (buy) drawTexFit(kTexDealerBag, kDealerBagRect, kDealerX - 40.f, kBoxY - 48.f,
-                        kCols * kCellW + 80.f, kRows * kCellH + 96.f, 0.9f);
-    else     drawTexFit(kTexBag, kBagRect, kDealerX - 40.f, kBoxY - 48.f,
-                        kCols * kCellW + 80.f, kRows * kCellH + 96.f, 0.9f);
+    // The two cDraggableButtonBox frames (SS_Trade id36), each over its own open bag: the dealer's goods (LEFT) over
+    // his teal bag (0x1045), your inventory (RIGHT) over your tan bag (0x1047). A small dealer portrait (RenderBg) sits
+    // up top, with his comment line beneath it when the caller has set one.
+    drawTexFit(kTexDealerBag, kDealerBagRect, kDealerX - 20.f, kBoxY - 30.f,
+               kCols * kCellW + 40.f, kRows * kCellH + 60.f, 0.9f);
+    drawTexFit(kTexBag, kBagRect, kPlayerX - 20.f, kBoxY - 30.f,
+               kCols * kCellW + 40.f, kRows * kCellH + 60.f, 0.9f);
     drawTex(kTexDrugs, kBoxBg, kDealerX, kBoxY, kCols * kCellW, kRows * kCellH);
-    drawTexFit(kTexFace, kFaceRect, 700.f, 150.f, 300.f, 360.f);
+    drawTex(kTexDrugs, kBoxBg, kPlayerX, kBoxY, kCols * kCellW, kRows * kCellH);
+    drawTexFit(kTexFace, kFaceRect, 430.f, 24.f, 168.f, 120.f);
+    if (!dealerLine_.empty()) Hud_Text16(312.f, 150.f, 1.0f, kText, dealerLine_);
 
-    // Header: a Back control (returns to the landing), the wallet + bag, and which side is open.
-    Hud_Rect(kBackBtn[0], kBackBtn[1], kBackBtn[2], kBackBtn[3], 0x18324BC8u);
-    Hud_Text16(kBackBtn[0] + 10.f, kBackBtn[1] + 16.f, 1.1f, kText, u"< BACK");
-    Hud_Text16(560.f, 96.f, 1.4f, kText, u"$" + u16num(money));
-    Hud_Text16(560.f, 140.f, 1.0f, kDim, u16num(market_->heldTotal()) + u" / " +
+    // The two column captions (PDAText 0x174 = dealer / 0x173 = your bag; the GXT words live in rom.wad, resolved by
+    // the caller -- neutral labels here) and the funds line (GlobalText 0x100).
+    Hud_Text16(kDealerX, 170.f, 1.1f, kHdr, u"DEALER");
+    Hud_Text16(kPlayerX, 170.f, 1.1f, kHdr, u"YOU");
+    Hud_Text16(430.f, 176.f, 1.3f, kText, u"$" + u16num(money));
+    Hud_Text16(430.f, 710.f, 1.0f, kDim, u16num(market_->heldTotal()) + u" / " +
                                          u16num(ctw::DrugMarket::kInventoryUnitCap) + u" bag");
-    Hud_Text16(kDealerX, 152.f, 1.2f, kHdr, buy ? u"BUY" : u"SELL");
 
-    if (buy) {
-        // Buy: the dealer's offers. Free-market mode = all 6 commodities at the market price; dealer-offer mode (a
-        // mission's DrugMarket::addTrade) = one cell per offer with its remaining stock, dimmed when sold out.
-        const int nBuy = offerMode ? (int)offers.size() : market_->commodityCount();
-        for (int i = 0; i < nBuy && i < kBoxCells; ++i) {
-            const int idx = offerMode ? offers[i].idx : i;
-            const int price = offerMode ? offers[i].price : market_->commodity(idx).standardPrice;
-            const bool avail = !offerMode || offers[i].quantity > 0;
-            const std::u16string bot = offerMode ? (u16num(offers[i].quantity) + u" left") : std::u16string();
-            drawCell(idx, kDealerX, i, u"$" + u16num(price), bot, avail ? kBuy : kDim, kDim, avail ? 1.f : 0.4f);
-        }
-    } else {
-        // Sell: your own inventory. One cell per commodity with the quantity held (dim when you hold none); the sell
-        // price shows under a drug you actually have.
-        const int nOwn = market_->commodityCount();
-        for (int i = 0; i < nOwn && i < kBoxCells; ++i) {
-            const int held = market_->quantityOf(i);
-            const int price = market_->commodity(i).standardPrice;
-            drawCell(i, kDealerX, i, u"x" + u16num(held), held > 0 ? (u"$" + u16num(price)) : std::u16string(),
-                     held > 0 ? kText : kDim, kSell, held > 0 ? 1.f : 0.4f);
-        }
+    const bool offerMode = !offers.empty();
+    // LEFT box = the dealer's goods (buy). Free-market mode = all 6 commodities at the market price; dealer-offer mode
+    // (a mission's DrugMarket::addTrade) = one cell per offer with its remaining stock, dimmed when sold out.
+    const int nBuy = offerMode ? (int)offers.size() : market_->commodityCount();
+    for (int i = 0; i < nBuy && i < kBoxCells; ++i) {
+        const int idx = offerMode ? offers[i].idx : i;
+        const int price = offerMode ? offers[i].price : market_->commodity(idx).standardPrice;
+        const bool avail = !offerMode || offers[i].quantity > 0;
+        const std::u16string bot = offerMode ? (u16num(offers[i].quantity) + u" left") : std::u16string();
+        drawCell(idx, kDealerX, i, u"$" + u16num(price), bot, avail ? kBuy : kDim, kDim, avail ? 1.f : 0.4f);
+    }
+    // RIGHT box = your inventory (sell). One cell per commodity with the quantity held (dim when you hold none); the
+    // sell price shows under a drug you actually have.
+    const int nOwn = market_->commodityCount();
+    for (int i = 0; i < nOwn && i < kBoxCells; ++i) {
+        const int held = market_->quantityOf(i);
+        const int price = market_->commodity(i).standardPrice;
+        drawCell(i, kPlayerX, i, u"x" + u16num(held), held > 0 ? (u"$" + u16num(price)) : std::u16string(),
+                 held > 0 ? kText : kDim, kSell, held > 0 ? 1.f : 0.4f);
     }
 
     // The cTradeQuantity overlay, when a drug cell has been tapped: pick a quantity with +/-, see the cost (and the
