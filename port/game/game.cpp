@@ -2378,6 +2378,18 @@ void Game::render(int W, int H) {
             mgPrevDown_ = down;
         }
     }
+    if (scratchCards.active()) {   // dev-menu visual scratch cards: drag the mouse over a panel to scratch it off
+        scratchCards.render(W, H);
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        if (!pauseOpen) {
+            const bool down = Host_MouseDown(0) != 0;
+            if (down && !mgPrevDown_) scratchCards.onMouseDown(mx, my, W, H);
+            else if (down) scratchCards.onMouseMove(mx, my, W, H);
+            else if (mgPrevDown_) scratchCards.onMouseUp(mx, my, W, H);
+            mgPrevDown_ = down;
+        }
+    }
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);
@@ -2710,6 +2722,7 @@ bool Game::key(int k) {
     }
     if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
     if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }
+    if (scratchCards.active()) { if (k == SDL_SCANCODE_ESCAPE) { scratchCards.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) { setPause(true); return true; }
     if (radio.key(k, *this)) return true;
     if (WeaponHud_Key(*this, k)) return true;
@@ -2843,6 +2856,31 @@ void Game::startDrugVanSlash() {   // dev-menu Minigames+: start the visual drug
     if (!drugVanSlash.backgroundsLoaded()) drugVanSlash.load(dataDir);
     drugVanSlash.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
     drugVanSlash.start(drugvanslash::VanKind::Drugs, 0, 1);
+    mgPrevDown_ = false;
+    startMinigameCam(0xA000);
+}
+
+void Game::startScratchCards(int level) {   // dev-menu Minigames+: buy and scratch a lottery card over the world
+    scratchCards.load(dataDir);   // idempotent; draws geometry if SS_ScratchCard.bin is absent
+    // Process state 2 charge: TakeMoney(price) + AddSpentOnScratchCards(price).
+    scratchCards.takeMoney = [this](int price) { takeMoney((uint32_t)price); };
+    scratchCards.addSpent = [this](int price) { stats.addSpentOnScratchCards(price); };
+    // AwardPrize payout. Cash maps to cPlayer::GiveMoney + AddMadeOnScratchCards (the player's real money changes).
+    // Not ported: ArmourFull/ArmourPartial (cPlayer::GiveArmour, 0x822df4), WeaponFixed/WeaponRandom
+    // (GiveWeaponAward, 0x823340) and Safehouse (WorldImpl::PurchaseSafehouse, 0x822f94) -- the port's player model
+    // has no armour/weapon-inventory/safehouse-ownership state to receive them, so those prizes are reported only.
+    scratchCards.onResult = [this](const scratchcards::Prize& pr) {
+        if (pr.kind == scratchcards::PrizeKind::Cash) {
+            giveMoney((uint32_t)pr.amount);
+            stats.addMadeOnScratchCards(pr.amount);
+            scratchSave_.madeOnCards += pr.amount;       // the level-4 jackpot gate reads the made-on-cards total
+        } else if (pr.kind == scratchcards::PrizeKind::Safehouse) {
+            scratchSave_.safehouseOwned = true;
+        }
+    };
+    const scratchcards::Rng rng{[](uint32_t b) { return Rand16NonCritical(b); },
+                                [](uint32_t b) { return Rand32NonCritical(b); }};
+    scratchCards.start(level, rng, scratchSave_);
     mgPrevDown_ = false;
     startMinigameCam(0xA000);
 }

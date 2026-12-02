@@ -55,6 +55,7 @@
 #include "hotwiring.h"
 #include "safecrackingview.h"
 #include "drugvanslashview.h"
+#include "scratchcardsview.h"
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
@@ -380,8 +381,11 @@ public:
     // own loaded sprites, started from the dev menu's Minigames+ page.
     SafeCrackingView safeCrack;
     DrugVanSlashView drugVanSlash;
+    ScratchCardsView scratchCards;
+    scratchcards::SaveState scratchSave_;   // the pity/stats/safehouse state SetupCard reads and writes
     void startSafeCrack();
     void startDrugVanSlash();
+    void startScratchCards(int level);
     bool safeCrackOn_ = false;    // the safe-cracking view is active (its logic exposes no active() flag of its own)
     bool mgPrevDown_ = false;     // the previous mouse-button state, to turn the mouse into down/move/up for a view
     // cMinigameCam: the active camera while a minigame has it (it replaces the driving camera)
