@@ -139,6 +139,24 @@ void DevMenu::build(Game& g) {
             g.openPda((int)pda::kAppTrade);
             status_ = "Opened the drug-trade screen.";
         });
+        action("Stash: deposit all held drugs (safehouse)", [this, &g] {
+            // The safehouse drug stash (cTradeManager stash inventory). The stash UI app (0x36) is unported, so this
+            // dev entry stands in for the stash screen's deposit: move every held drug slot into the persistent
+            // stash (RemoveCommodityFromPlayerInventory + AddCommodityToStashInventory). No money moves.
+            auto& m = g.drugMarket();
+            int moved = 0;
+            for (int i = 0; i < ctw::DrugMarket::kStashSlots; ++i) moved += m.depositToStash(i);
+            status_ = moved ? ("Stashed " + std::to_string(moved) + " units.") : "Nothing held to stash.";
+        });
+        action("Stash: withdraw all stashed drugs (safehouse)", [this, &g] {
+            // The stash screen's withdraw: move every stashed slot back into the held bag
+            // (RemoveCommodityFromStashInventory + AddCommodityToPlayerInventory). The bag's 200-unit cap applies.
+            auto& m = g.drugMarket();
+            int moved = 0;
+            for (int i = 0; i < ctw::DrugMarket::kStashSlots; ++i) moved += m.withdrawFromStash(i);
+            status_ = moved ? ("Withdrew " + std::to_string(moved) + " units from the stash.")
+                            : "Stash empty (or the bag is full).";
+        });
         action("Toggle dealers discovered (dev: reveal all 81 bag icons)", [this, &g] {
             // Normally a dealer is hidden until you come near it (a proximity dot) and shows its bag icon only once
             // discovered (dealt with). That discovery state is not persisted (the save found-byte array is unported),

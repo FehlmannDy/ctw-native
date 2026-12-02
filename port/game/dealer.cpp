@@ -220,6 +220,103 @@ bool DrugMarket::hasActiveOffers() const {
     return false;
 }
 
+// --- The safehouse drug stash (cTradeManager's stash ccTradeInventory) -----------------------------------------
+// The port keys each stash slot by the same commodity index the held bag uses (the original matches the incoming
+// GXT id against the 6-entry cTradeItem table @0x010803dc and the stash slot that holds that item; the port's drug
+// order IS that 6-commodity order, so slot index == commodity index). The currStorage/maxStorage capacity update
+// each routine performs (currStorage +/-= cTradeItem+6 * qty) is a documented boundary -- see dealer.h.
+
+// PDAImpl::AddCommodityToStashInventory (0x008b1190) -> cTradeManager::AddStashInventory (0x008c50a0).
+bool DrugMarket::addStash(int idx, uint16_t quantity, int price) {
+    if (idx < 0 || idx >= kStashSlots)
+        return false;
+    if (quantity == 0)                       // 0x8c5118: cbz w2 -> no slot change (the original still rebuilds its
+        return true;                         // display mirror; the port keeps no mirror).
+    StashSlot& s = stash_[idx];
+    // 0x8c51b4..0x8c51d0 (all 32-bit, unsigned): numer = oldQty*oldAvg + price*qty; newQty = oldQty + qty;
+    // slot.qty = newQty (strh, 16-bit); slot.avg = numer / newQty (udiv on the untruncated 32-bit newQty, strh).
+    uint32_t numer = static_cast<uint32_t>(s.quantity) * static_cast<uint32_t>(s.avgPrice)
+                   + static_cast<uint32_t>(price) * static_cast<uint32_t>(quantity);
+    uint32_t newQty = static_cast<uint32_t>(s.quantity) + static_cast<uint32_t>(quantity);
+    s.quantity = static_cast<uint16_t>(newQty);
+    s.avgPrice = static_cast<uint16_t>(numer / newQty);
+    return true;
+}
+
+// PDAImpl::RemoveCommodityFromStashInventory (0x008b119c) -> cTradeManager::RemoveStashInventory (0x008c52e0).
+uint16_t DrugMarket::removeStash(int idx, uint16_t quantity) {
+    if (idx < 0 || idx >= kStashSlots)
+        return 0;
+    StashSlot& s = stash_[idx];
+    uint16_t oldQty = s.quantity;            // 0x8c5424: ldrh w9,[slot+8]
+    if (oldQty <= quantity) {                // 0x8c5428 subs/b.ls (unsigned <=): empty the slot
+        s.quantity = 0;                      // 0x8c5444: strh wzr,[slot+8]
+        s.avgPrice = 0;                      // 0x8c5448: strh wzr,[slot+0xa]
+        return oldQty;                        // (currStorage -= cTradeItem+6 * oldQty: boundary)
+    }
+    s.quantity = static_cast<uint16_t>(oldQty - quantity);   // 0x8c5430: strh w13; avgPrice unchanged
+    return quantity;                          // (currStorage -= cTradeItem+6 * qty: boundary)
+}
+
+// PDAImpl::GetStashInventoryCommodityInfo (0x008b11a8) -> cTradeManager::GetStashInventory(id,q,p) (0x008c554c).
+bool DrugMarket::getStashInfo(int idx, uint16_t* quantity, uint16_t* price) const {
+    if (idx < 0 || idx >= kStashSlots) {      // 0x8c5694: no matching slot
+        if (quantity) *quantity = 0;
+        if (price) *price = 0;
+        return false;
+    }
+    const StashSlot& s = stash_[idx];
+    if (quantity) *quantity = s.quantity;     // 0x8c567c: *qty = [slot+8]
+    if (price) *price = s.quantity;           // 0x8c5688: *price ALSO = [slot+8] (original copy-paste bug, preserved)
+    return true;
+}
+
+uint16_t DrugMarket::stashQuantityOf(int idx) const {
+    if (idx < 0 || idx >= kStashSlots)
+        return 0;
+    return stash_[idx].quantity;
+}
+
+uint16_t DrugMarket::stashAveragePaid(int idx) const {
+    if (idx < 0 || idx >= kStashSlots)
+        return 0;
+    return stash_[idx].avgPrice;
+}
+
+uint16_t DrugMarket::stashTotal() const {
+    uint32_t t = 0;
+    for (const StashSlot& s : stash_)
+        t += s.quantity;
+    return static_cast<uint16_t>(t);
+}
+
+// Safehouse deposit: RemoveCommodityFromPlayerInventory(idx) + AddCommodityToStashInventory(idx, held, avg).
+uint16_t DrugMarket::depositToStash(int idx) {
+    if (idx < 0 || idx >= kStashSlots)
+        return 0;
+    uint16_t q = inventory_[idx].quantity;
+    if (q == 0)
+        return 0;
+    int avg = averagePaid(idx);               // the held slot's per-unit cost basis -> the stash price arg
+    addStash(idx, q, avg);                    // AddCommodityToStashInventory
+    clearHeld(idx);                           // RemoveCommodityFromPlayerInventory (empties the held slot)
+    return q;
+}
+
+// Safehouse withdraw: RemoveCommodityFromStashInventory(idx) + AddCommodityToPlayerInventory(idx, stashed, avg).
+uint16_t DrugMarket::withdrawFromStash(int idx) {
+    if (idx < 0 || idx >= kStashSlots)
+        return 0;
+    uint16_t q = stash_[idx].quantity;
+    if (q == 0)
+        return 0;
+    int avg = stash_[idx].avgPrice;
+    if (!addStock(idx, q, avg))               // the held side is the cInventory add (200-unit cap); refuse if full
+        return 0;                             // -> nothing moves, the stash is left intact
+    removeStash(idx, q);                      // drop the withdrawn units from the stash
+    return q;
+}
+
 // cTradeManager::DoTrade type-1 BUY path (0x008c3534), one unit per tap: buy() does the TakeMoney(price) + inventory
 // += 1 (and the affordability / unit-cap checks); on success, clamped-decrement the offer quantity (@0x8c385c:
 // qty = qty>1 ? qty-1 : 0) -- the mission completion gate driver. A failed buy leaves the offer untouched.
