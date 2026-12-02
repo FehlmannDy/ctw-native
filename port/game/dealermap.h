@@ -72,9 +72,11 @@ private:
         int32_t pos[3] = {0, 0, 0};
         bool found = false;          // discovered -> permanent bag contact
         int8_t blipState = 0;        // 0 none, 1 proximity dot, 2 bag icon (to avoid re-blipping every frame)
+        uint32_t pedUid = 0;         // the spawned dealer ped while the player is in range (cAmbDealer::Create); 0 = none
     };
     void setBlip(Game& game, int i, int8_t state);   // apply blipState transition
     void updateTalkPrompt(Game& game, bool missionActive);   // on-foot proximity trade prompt (cAmbDealer::PrintTrade)
+    void updateDealerPeds(Game& game, bool missionActive);   // spawn/despawn the standing dealer ped (cAmbDealer::Create)
 
     std::vector<Dealer> dealers_;
     int talkTarget_ = -1;   // the dealer whose trade prompt is showing, or -1
@@ -82,8 +84,10 @@ private:
     static constexpr float kTalkEnter = 5.f;
     static constexpr float kTalkLeave = 6.f;
     // The reveal box: cAmbDealerHandler's cPositionList radius 0x3EFEE Q12 = 62.9956 world units, tested as a
-    // per-axis (Chebyshev) box on x/y (|dx| < R AND |dy| < R). Within it the game spawns the dealer ped and shows
-    // its blip (the "dot"). Not ported: the ambient dealer PED itself (cAmbDealer::Create) and its 20.0u anti-pop-in
-    // defer -- we show the dot directly from the position table instead, which is the visible effect.
+    // per-axis (Chebyshev) box on x/y (|dx| < R AND |dy| < R). Within it the game spawns the dealer ped and shows its
+    // blip (the "dot"). The port now spawns a standing dealer ped per nearby dealer inside this box (updateDealerPeds);
+    // the EXACT per-dealer model (cAmbDealer's ethnicity/style) is a boundary, so a generic male puppet stands in, and
+    // the 20.0u anti-pop-in defer is not modelled (the ped simply appears when the dealer enters the 63u box, which is
+    // far enough that it never pops in beside the player).
     static constexpr float kProximityRadius = 62.9956f;
 };

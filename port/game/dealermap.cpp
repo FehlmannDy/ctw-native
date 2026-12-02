@@ -62,7 +62,33 @@ void DealerMap::tick(Game& game) {
         if (want != d.blipState)
             setBlip(game, i, want);
     }
+    updateDealerPeds(game, missionActive);
     updateTalkPrompt(game, missionActive);
+}
+
+// cAmbDealer::Create: the game spawns a standing dealer ped for each dealer whose position is inside the 62.9956u
+// reveal box (the same box that shows the proximity dot). The port mirrors the visible effect -- a person stands at
+// the dealer's spot as you approach -- by spawning one puppet per in-range dealer and removing it when the dealer
+// leaves the box (or a mission starts, which suppresses ambient dealers exactly like their blips). Spawning happens
+// at up to 63u, far enough that the ped is already in place before the player reaches it. The exact per-dealer model
+// (cAmbDealer ethnicity/style, not statically recoverable) is a boundary: a generic male puppet stands in, the same
+// stand-in the mission dealers use.
+void DealerMap::updateDealerPeds(Game& game, bool missionActive) {
+    const int32_t* p = game.player.pos;
+    for (Dealer& d : dealers_) {
+        bool inRange = false;
+        if (!missionActive) {
+            const float dx = (d.pos[0] - p[0]) / 4096.f, dy = (d.pos[1] - p[1]) / 4096.f;
+            inRange = dx > -kProximityRadius && dx < kProximityRadius &&
+                      dy > -kProximityRadius && dy < kProximityRadius;
+        }
+        if (inRange && d.pedUid == 0) {
+            d.pedUid = game.peds.spawnPuppet(game, d.pos, 0, 0, 4, 4);   // generic male stand-in (model is a boundary)
+        } else if (!inRange && d.pedUid != 0) {
+            game.peds.removePuppet(game, d.pedUid);
+            d.pedUid = 0;
+        }
+    }
 }
 
 // cAmbDealer::PrintTrade / DoTrade: when the player is near an undiscovered dealer ON FOOT, show the trade prompt
