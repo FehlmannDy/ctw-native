@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+//
+// Gui::cScratchCardApp view: rendering + mouse input for the Scratch Cards minigame. It owns the headless card logic
+// (scratchcards::ScratchCards) and drives it from the mouse each frame, mirroring drugvanslashview.cpp.
+//
+// The card runs in the app's plain 1024 x 768 ortho space (y down), as the PDA apps do. The six scratch panels are
+// laid out as a 3 x 2 grid of 160 x 120 cells (geometry: the exact per-level panel positions live in a runtime .bss
+// meta table built by cScratchCardApp::PlaceGridSprites (0x008239c4) from cardPosition (0xe05bc2), not statically
+// resolvable, so the grid here is drawn geometry, not fabricated art). Each panel holds a scratch mask; dragging the
+// mouse over a panel clears mask cells, and once CalculatePercentageRemoved reports >= 40% the panel is revealed
+// (cScratchCardApp::CheckCard's threshold) and its symbol shown. Three matching revealed symbols win.
+//
+// Assets: SS_ScratchCard.bin (the sprite sheet named in rom.wad) + its sheet texture through the gGameDir[23] slot
+// table, loaded exactly as drugvanslash loads SS_DrugVanSlashing.bin. If absent, panels/symbols degrade to geometry
+// and numbers and the missing asset is reported; nothing is fabricated.
+#pragma once
+
+#include "scratchcards.h"
+#include "gfx/spriteset.h"
+
+#include <cstdint>
+#include <functional>
+#include <string>
+
+class ScratchCardsView {
+public:
+    // Load the SS_ScratchCard sprite sheet if present. Always playable (geometry fallback); returns sheetOk_.
+    bool load(const std::string& dataDir);
+
+    // Charge the player for a card of `level` (the injected takeMoney/addSpent), roll it, and begin scratching.
+    void start(int level, const scratchcards::Rng& rng, scratchcards::SaveState& save);
+    void stop() { active_ = false; }
+    bool active() const { return active_; }
+
+    void render(int W, int H) const;
+
+    void onMouseDown(int x, int y, int W, int H);
+    void onMouseMove(int x, int y, int W, int H);
+    void onMouseUp(int x, int y, int W, int H);
+
+    bool spriteSheetLoaded() const { return sheetOk_; }
+    const char* missingAsset() const { return sheetOk_ ? nullptr : "SS_ScratchCard.bin"; }
+
+    scratchcards::ScratchCards& game() { return game_; }
+    const scratchcards::ScratchCards& game() const { return game_; }
+
+    // Charge-the-player and pay-out hooks, set before start() (the Game wiring moves real money + stats here).
+    std::function<void(int price)> takeMoney;   // Process state 2 TakeMoney
+    std::function<void(int price)> addSpent;    // AddSpentOnScratchCards
+    std::function<void(const scratchcards::Prize& prize)> onResult;   // AwardPrize payout, fired once on win/lose
+
+private:
+    // The panel rectangle in app (1024x768) space.
+    void panelRect(int box, int& x, int& y, int& w, int& h) const;
+    // Scratch the mask cell under app-space (ax,ay) for whatever panel contains it, then re-check that panel.
+    void scratchAt(float ax, float ay);
+    void toApp(int x, int y, int W, int H, float& ax, float& ay) const;
+
+    scratchcards::ScratchCards game_;
+    bool active_ = false;
+    bool resultFired_ = false;
+    bool dragging_ = false;
+
+    static constexpr int kMaskW = 16, kMaskH = 16;   // scratch mask resolution per panel
+    bool mask_[scratchcards::kBoxes][kMaskW * kMaskH];   // true == still covered
+
+    SpriteSet sprites_;
+    unsigned sheet_ = 0;
+    int sheetW_ = 1, sheetH_ = 1;
+    bool sheetOk_ = false;
+    std::string dataDir_;
+};
