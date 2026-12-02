@@ -1790,6 +1790,10 @@ void Game::tick() {
         drugVanSlash.process();
         if (drugVanSlash.game().isFinished()) { drugVanSlash.stop(); restoreCam(); }
     }
+    if (emptyBoot.active()) {
+        emptyBoot.process();
+        if (emptyBoot.game().finished()) { emptyBoot.stop(); restoreCam(); }   // burned or gave up
+    }
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
@@ -2378,6 +2382,18 @@ void Game::render(int W, int H) {
             mgPrevDown_ = down;
         }
     }
+    if (emptyBoot.active()) {   // dev-menu visual empty-the-boot: flick to open, drag papers, scrape the match
+        emptyBoot.render(W, H);
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        if (!pauseOpen) {
+            const bool down = Host_MouseDown(0) != 0;
+            if (down && !mgPrevDown_) emptyBoot.onMouseDown(mx, my, W, H);
+            else if (down) emptyBoot.onMouseMove(mx, my, W, H);
+            else if (mgPrevDown_) emptyBoot.onMouseUp(mx, my, W, H);
+            mgPrevDown_ = down;
+        }
+    }
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);
@@ -2710,6 +2726,7 @@ bool Game::key(int k) {
     }
     if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
     if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }
+    if (emptyBoot.active()) { if (k == SDL_SCANCODE_ESCAPE) { emptyBoot.game().quit(); emptyBoot.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) { setPause(true); return true; }
     if (radio.key(k, *this)) return true;
     if (WeaponHud_Key(*this, k)) return true;
@@ -2843,6 +2860,14 @@ void Game::startDrugVanSlash() {   // dev-menu Minigames+: start the visual drug
     if (!drugVanSlash.backgroundsLoaded()) drugVanSlash.load(dataDir);
     drugVanSlash.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
     drugVanSlash.start(drugvanslash::VanKind::Drugs, 0, 1);
+    mgPrevDown_ = false;
+    startMinigameCam(0xA000);
+}
+
+void Game::startEmptyBoot() {   // dev-menu Minigames+: start the visual empty-the-boot over the world
+    if (!emptyBoot.loaded()) emptyBoot.load(dataDir);
+    emptyBoot.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
+    emptyBoot.start();   // the process loop restores the camera when the logic finishes (burn done or gave up)
     mgPrevDown_ = false;
     startMinigameCam(0xA000);
 }

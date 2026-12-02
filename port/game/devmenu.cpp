@@ -351,18 +351,8 @@ void DevMenu::build(Game& g) {
             status_ = !win ? "Bomb disposal: BOOM - wrong wire, as expected." : "Bomb disposal: unexpected win.";
         });
 
-        action("Empty the boot: empty + torch", [this] {
-            etb::EmptyTheBoot e;
-            e.start();
-            e.swipeOpen(etb::EmptyTheBoot::kOpenDragMagMin, 1, etb::EmptyTheBoot::kOpenAngleMax);
-            e.process();
-            e.process();
-            for (int i = 0; i < etb::EmptyTheBoot::kPapers; ++i) e.dropPaper();
-            e.process();
-            e.scrapeMatch(etb::EmptyTheBoot::kScrapeDistMin + 1, 1);
-            for (int i = 0; i < 300 && !e.finished(); ++i) e.process();
-            status_ = e.finished() ? "Empty the boot: burned (success)." : "Empty the boot: stuck.";
-        });
+        action("Empty the boot (play - flick open, drag papers, scrape the match, Esc to close)",
+               [this, &g] { open_ = false; g.startEmptyBoot(); });
 
         action("Drug van slash (play - swipe to cut, Esc to close)", [this, &g] { open_ = false; g.startDrugVanSlash(); });
         break;
