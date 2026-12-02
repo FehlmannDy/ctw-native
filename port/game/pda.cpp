@@ -783,11 +783,15 @@ int Pda::gallerySelectedApp() const {
 }
 
 void Pda::handleTouch(const Touch& t) {
+    // A full-screen app (the deal screen) has no PDA chrome, so none of the shell's chrome hit boxes (help "i", help
+    // markers, the title-bar back arrow) take input: every touch goes straight to the app, which owns its own Back.
+    const bool fullApp = app_ && app_->fullScreen();
+
     // The title-bar "i" (cPdaHelpManager) and its overlay are shared chrome over BOTH the home and an open app, so
     // they take input before the gallery/app routing. The "i" hit box must match drawTitleBar; the marker row must
     // match drawHelpOverlay (helpMarkerX/kHelpMarkerY/kHelpMarkerHit).
-    if (t.pressed && helpArmed() && t.y >= 6.f && t.y <= 60.f && t.x >= 912.f && t.x <= 984.f) { toggleHelp(); return; }
-    if (t.pressed && helpShown()) {
+    if (!fullApp && t.pressed && helpArmed() && t.y >= 6.f && t.y <= 60.f && t.x >= 912.f && t.x <= 984.f) { toggleHelp(); return; }
+    if (!fullApp && t.pressed && helpShown()) {
         const int n = (int)helpTips_.size();
         for (int i = 0; i < n; ++i) {
             const float mx = helpMarkerX(i, n);
@@ -815,8 +819,9 @@ void Pda::handleTouch(const Touch& t) {
         }
         return;
     }
-    // An app is open: the title-bar back arrow returns to the home (geometry matches drawTitleBar barX=44..170).
-    if (t.pressed && t.y >= 10.f && t.y <= 58.f && t.x >= 44.f && t.x <= 170.f) { returnToHome(); return; }
+    // An app is open: the title-bar back arrow returns to the home (geometry matches drawTitleBar barX=44..170). A
+    // full-screen app has no such arrow, so this is skipped and the app receives the touch.
+    if (!fullApp && t.pressed && t.y >= 10.f && t.y <= 58.f && t.x >= 44.f && t.x <= 170.f) { returnToHome(); return; }
     processInput(t);   // otherwise route the touch to the hosted app's onInput (row hit-testing, etc.)
 }
 
@@ -980,12 +985,18 @@ int surroundHalfExcess(int screenW, int screenH) {
 // +0x74, but the channel order of that field is unconfirmed, so tinting the art by it is avoided; white shows the
 // art unmodified, which is the intended look.
 void Pda::render(int width, int height) const {
-    if (frameSheet_ && frameTexture_) {
-        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x79,
-                               0.f, 0.f, 2.f, 1.f, 0xFFFFFFFFu);
-    } else {
-        // Fallback when the sheet is not available: the dark PDA backdrop, so the app still reads on a solid field.
-        Hud_Rect(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0x0E1216FFu);
+    // A full-screen app (the drug-deal cTradeApp) owns the whole screen: the shell draws none of its chrome -- no PDA
+    // backdrop, no title bar / help bubble / task-bar, no clock -- so the deal does not read as a framed PDA app.
+    const bool fullApp = app_ && app_->fullScreen();
+
+    if (!fullApp) {
+        if (frameSheet_ && frameTexture_) {
+            drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x79,
+                                   0.f, 0.f, 2.f, 1.f, 0xFFFFFFFFu);
+        } else {
+            // Fallback when the sheet is not available: the dark PDA backdrop, so the app still reads on a solid field.
+            Hud_Rect(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0x0E1216FFu);
+        }
     }
 
     // Note: the loadBody() "bezel" (theme table index 0x59) is actually the screen's triangle PATTERN, not a phone
@@ -1039,8 +1050,10 @@ void Pda::render(int width, int height) const {
     // Assumptions: IsAPhone==true (the libGame.so handheld path; a tablet/desktop uses scale 1.25 for home), and the
     // widescreen half-excess is 0 (4:3, so PositionScreenSpace == (0,0)). The ids, window rects, scales and
     // SetSpritePos offsets are observation. The 0x61 highlight is hover/press-only and, with no input wired, not drawn.
-    drawHelpOverlay(width, height);   // cPdaHelpManager: the contextual help bubble over the app (under the title bar)
-    drawTitleBar();   // the white title bar (title + real back arrow + info) -- the shared PDA chrome, over the app
+    if (!fullApp) {
+        drawHelpOverlay(width, height);   // cPdaHelpManager: the contextual help bubble over the app (under the title bar)
+        drawTitleBar();   // the white title bar (title + real back arrow + info) -- the shared PDA chrome, over the app
+    }
 
     // cPda::RenderPhoneSurround (0x7a1b98): the widescreen letterbox. The original unbinds the texture and draws one
     // black quad (cGlVtx2dPC) spanning the whole widened width [-he, 1024+he] x [0, 768] with RGB 0 and alpha 0x80
@@ -1065,7 +1078,7 @@ void Pda::render(int width, int height) const {
     // Faithful gate (ReprintTodSprite 0x7a0e24): the clock shows only while the HUD home app (+0x1660==0x10) is up;
     // the port's shell opens an app directly and has no HUD home app, so the clock is drawn whenever the PDA is
     // enabled, as a persistent top-chrome element (a documented deviation so the chrome is visible).
-    if (enabled_) {
+    if (enabled_ && !fullApp) {
         char buf[8];
         std::snprintf(buf, sizeof(buf), "%02d:%02d", clockHour_, clockMinute_);
         const float clockX = static_cast<float>(952 + he);

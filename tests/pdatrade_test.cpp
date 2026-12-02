@@ -26,23 +26,16 @@ namespace Gui { std::function<void(int, int)> PlayHudSfx; }
 using namespace pdatrade;
 
 namespace {
-// A tap at the centre of drug `d`'s cell in the dealer box (buy) or the player box (sell), using the app's public
-// 2x3-grid geometry (the real cBaseTradeApp layout).
-pda::Touch buyTap(int d) {
+// A tap at the centre of drug `d`'s cell in the single 2x3 grid (which sits at the dealer-box origin in both the Buy
+// and the Sell screen), using the app's public grid geometry (the real cBaseTradeApp layout).
+pda::Touch cellTap(int d) {
     pda::Touch t;
     t.down = t.pressed = true;
     t.x = TradeApp::cellCX(TradeApp::kDealerX, d);
     t.y = TradeApp::cellCY(d);
     return t;
 }
-pda::Touch sellTap(int d) {
-    pda::Touch t;
-    t.down = t.pressed = true;
-    t.x = TradeApp::cellCX(TradeApp::kPlayerX, d);
-    t.y = TradeApp::cellCY(d);
-    return t;
-}
-// A tap at the centre of one of the overlay's +/-/confirm/cancel rects.
+// A tap at the centre of a named rect (a landing choice, Back, or an overlay +/-/confirm/cancel button).
 pda::Touch rectTap(const float r[4]) {
     pda::Touch t;
     t.down = t.pressed = true;
@@ -68,9 +61,15 @@ int main() {
              [&](uint32_t a) { int64_t v = (int64_t)cash - (int64_t)a; cash = v < 0 ? 0 : (int32_t)v; },
              [&](uint32_t a) { int64_t v = (int64_t)cash + (int64_t)a; cash = v > 99999999 ? 99999999 : (int32_t)v; });
 
-    // --- Tapping the cheap drug's DEALER cell opens the quantity overlay; Confirm buys the chosen amount. A plain
-    //     open+Confirm with the default quantity 1 debits 15 and adds one to the bag. ---
-    app.onInput(buyTap(cheap));
+    // --- The screen opens on the landing (portrait + Sell/Buy choice): a grid tap there does nothing until a side is
+    //     chosen. Tapping Buy opens the dealer grid. ---
+    app.onInput(cellTap(cheap));
+    assert(cash == 1000 && market.quantityOf(cheap) == 0);   // still on the landing, no grid yet
+    app.onInput(rectTap(TradeApp::kBuyBtn));                  // -> Buy grid
+
+    // --- Tapping the cheap drug opens the quantity overlay; Confirm buys the chosen amount. Open+Confirm at the
+    //     default quantity 1 debits 15 and adds one to the bag. ---
+    app.onInput(cellTap(cheap));
     assert(cash == 1000 && market.quantityOf(cheap) == 0);   // opening the overlay buys nothing yet
     app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == 985);
@@ -78,15 +77,17 @@ int main() {
     assert(market.heldTotal() == 1);
 
     // --- The +/- buttons change the quantity: buy TWO mid units (open, +1, Confirm) debits 350. ---
-    app.onInput(buyTap(mid));
+    app.onInput(cellTap(mid));
     app.onInput(rectTap(TradeApp::kPlusRect));    // quantity 1 -> 2
     app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == 985 - 350);
     assert(market.quantityOf(mid) == 2);
     assert(market.heldTotal() == 3);
 
-    // --- Selling: tapping the cheap drug's PLAYER cell + Confirm credits 15 and empties that slot. ---
-    app.onInput(sellTap(cheap));
+    // --- Back to the landing, then Sell: tapping the cheap drug + Confirm credits 15 and empties that slot. ---
+    app.onInput(rectTap(TradeApp::kBackBtn));
+    app.onInput(rectTap(TradeApp::kSellBtn));     // -> Sell grid
+    app.onInput(cellTap(cheap));
     app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == 985 - 350 + 15);
     assert(market.quantityOf(cheap) == 0);
@@ -94,13 +95,15 @@ int main() {
 
     // --- Selling a drug you hold none of does not even open the overlay (a following Confirm is a no-op). ---
     int32_t before = cash;
-    app.onInput(sellTap(cheap));
+    app.onInput(cellTap(cheap));
     app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == before);
     assert(market.quantityOf(cheap) == 0);
 
-    // --- Cancel discards the overlay without trading. ---
-    app.onInput(buyTap(cheap));
+    // --- Cancel discards the overlay without trading (Buy mode). ---
+    app.onInput(rectTap(TradeApp::kBackBtn));
+    app.onInput(rectTap(TradeApp::kBuyBtn));
+    app.onInput(cellTap(cheap));
     app.onInput(rectTap(TradeApp::kPlusRect));
     app.onInput(rectTap(TradeApp::kCancelRect));
     assert(cash == before);
@@ -109,23 +112,23 @@ int main() {
     // --- A buy the wallet can't afford never opens the overlay (max quantity 0); a Confirm then does nothing. ---
     cash = 10;  // < 175
     const uint16_t midQ = market.quantityOf(mid);
-    app.onInput(buyTap(mid));
+    app.onInput(cellTap(mid));
     app.onInput(rectTap(TradeApp::kConfirmRect));
     assert(cash == 10);
     assert(market.quantityOf(mid) == midQ);
 
-    // --- A release (not a press) does nothing; a touch outside both boxes is ignored. ---
-    pda::Touch release = buyTap(cheap);
+    // --- A release (not a press) does nothing; a touch outside the grid is ignored. ---
+    pda::Touch release = cellTap(cheap);
     release.pressed = false;
     int32_t c0 = cash;
     app.onInput(release);
     assert(cash == c0);
 
-    pda::Touch above;
-    above.pressed = true;
-    above.x = TradeApp::kDealerX + 10.f;
-    above.y = TradeApp::kBoxY - 50.f;   // above both grids
-    app.onInput(above);
+    pda::Touch outside;
+    outside.pressed = true;
+    outside.x = TradeApp::kDealerX + 10.f;
+    outside.y = TradeApp::kBoxY - 50.f;   // above the grid, below the Back control
+    app.onInput(outside);
     assert(cash == c0);
 
     std::printf("pdatrade_test OK\n");

@@ -98,6 +98,10 @@ public:
     virtual bool onLeave() { return true; }    // true when the outro is done (Leaving -> finished)
     virtual void onInput(const Touch&) {}      // cPdaApp vtable +0xe0, while Appearing/Running
     virtual void onRender(int /*w*/, int /*h*/) const {}  // draw the content area
+    // A full-screen app owns the whole screen and the shell draws no PDA chrome (no backdrop, title bar, clock or
+    // task-bar buttons) over it: cTradeApp does ShowBackButton(false) and runs without the PDA taskbar (see
+    // hud-app-layout-port.md), so the deal screen is reached only via a dealer and is not framed as a PDA app.
+    virtual bool fullScreen() const { return false; }
 
 private:
     int id_ = kAppNone;
