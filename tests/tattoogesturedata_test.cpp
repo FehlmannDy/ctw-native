@@ -132,7 +132,12 @@ int main() {
     }
 
     // --- Gated real-asset check: if a data dir is provided, the recovered counts must match the real gestures.tpl
-    //     and gesture 0 (vertical) vs gesture 26 (horizontal) must behave as the asset's shapes dictate. ---
+    //     and gesture 0 (vertical) vs gesture 26 (horizontal) must behave as the asset's shapes dictate.
+    //     Compile-GATED on CTW_GESTURE_DATA_ASSET because it calls GestureTemplates::load, which pulls in the engine
+    //     file system (os/gamefs + wad + datafile). The default build omits it so the synthetic end-to-end checks
+    //     above run WITHOUT the engine FS (which cannot load standalone in the CI sandbox -> 0xc0000139). The
+    //     real-asset path is exercised in a CTW_GESTURE_DATA_ASSET build and in-game. ---
+#ifdef CTW_GESTURE_DATA_ASSET
     const char* dataDir = std::getenv("CTW_GESTURE_DATA");
     if (dataDir && dataDir[0]) {
         GestureTemplates real;
@@ -161,6 +166,9 @@ int main() {
     } else {
         std::printf("tattoo_gesture_data: no CTW_GESTURE_DATA - real-asset check skipped (synthetic checks ran)\n");
     }
+#else
+    std::printf("tattoo_gesture_data: real-asset check not built (CTW_GESTURE_DATA_ASSET off); synthetic checks ran\n");
+#endif
 
     if (failures == 0) std::printf("tattoo_gesture_data: all checks passed\n");
     return failures ? 1 : 0;

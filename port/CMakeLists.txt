@@ -128,6 +128,7 @@ target_sources(ctw_gameplay PRIVATE game/crane.cpp game/craneview.cpp)
 target_sources(ctw_gameplay PRIVATE game/tattooparlour.cpp)
 target_sources(ctw_gameplay PRIVATE game/tattoogesture.cpp)
 target_sources(ctw_gameplay PRIVATE game/tattoogesturedata.cpp)
+target_sources(ctw_gameplay PRIVATE game/tattoogesturedata_load.cpp)
 target_sources(ctw_gameplay PRIVATE game/tattoodata.cpp)
 target_sources(ctw_gameplay PRIVATE game/tattooingapp.cpp)
 target_sources(ctw_gameplay PRIVATE game/dealer.cpp)
@@ -382,16 +383,26 @@ if(BUILD_TESTING)
     add_executable(tattoogesturetest ../tests/tattoogesture_test.cpp game/tattoogesture.cpp)
     target_include_directories(tattoogesturetest PRIVATE game)
     add_test(NAME tattoo_gesture COMMAND tattoogesturetest)
-    add_executable(tattoogesturedatatest ../tests/tattoogesturedata_test.cpp game/tattoogesturedata.cpp
-        game/tattoogesture.cpp src/os/gamefs.cpp src/os/wad.cpp src/os/datafile.cpp)
+    # Default: the synthetic end-to-end checks (parse + real judge), WITHOUT the engine FS, so it runs in the CI
+    # sandbox. With -DCTW_GESTURE_DATA_ASSET=ON it also builds the real "gestures.tpl" load path (links the load TU +
+    # os/gamefs + wad + datafile); that variant needs game data and a full-DLL environment.
+    if(CTW_GESTURE_DATA_ASSET)
+        add_executable(tattoogesturedatatest ../tests/tattoogesturedata_test.cpp game/tattoogesturedata.cpp
+            game/tattoogesturedata_load.cpp game/tattoogesture.cpp src/os/gamefs.cpp src/os/wad.cpp src/os/datafile.cpp)
+        target_compile_definitions(tattoogesturedatatest PRIVATE CTW_GESTURE_DATA_ASSET=1)
+    else()
+        add_executable(tattoogesturedatatest ../tests/tattoogesturedata_test.cpp game/tattoogesturedata.cpp
+            game/tattoogesture.cpp)
+    endif()
     target_include_directories(tattoogesturedatatest PRIVATE game src)
     add_test(NAME tattoo_gesture_data COMMAND tattoogesturedatatest)
     add_executable(tattoodatatest ../tests/tattoodata_test.cpp game/tattoodata.cpp)
     target_include_directories(tattoodatatest PRIVATE game)
     add_test(NAME tattoo_data COMMAND tattoodatatest)
+    # Uses only GestureTemplates::parse (synthetic in-memory image), so it links tattoogesturedata.cpp WITHOUT the
+    # load TU / engine FS -- the app-logic test then runs in the sandbox (no rom.wad, no missing-DLL 0xc0000139).
     add_executable(tattooingapptest ../tests/tattooingapp_test.cpp game/tattooingapp.cpp
-        game/tattoodata.cpp game/tattoogesture.cpp game/tattoogesturedata.cpp game/tattooparlour.cpp
-        src/os/gamefs.cpp src/os/wad.cpp src/os/datafile.cpp)
+        game/tattoodata.cpp game/tattoogesture.cpp game/tattoogesturedata.cpp game/tattooparlour.cpp)
     target_include_directories(tattooingapptest PRIVATE game src)
     add_test(NAME tattooing_app COMMAND tattooingapptest)
     add_executable(minigamebasetest ../tests/minigamebase_test.cpp game/minigamebase.cpp)

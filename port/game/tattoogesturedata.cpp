@@ -7,7 +7,6 @@
 // GetPointsFromIndex (0x006e68d4); the bounds checks are the port's own (the original trusts the file), they reject a
 // short/corrupt buffer rather than read out of bounds and never change parsing of a valid file.
 #include "tattoogesturedata.h"
-#include "os/gamefs.h"
 
 namespace tattoogesturedata {
 namespace {
@@ -93,15 +92,9 @@ bool GestureTemplates::parse(const std::vector<uint8_t>& b) {
     return true;
 }
 
-bool GestureTemplates::load(const std::string& dataDir) {
-    // cGestureManager::LoadGestureFile reads the asset through cFileManager::Load; the port's GameFs is that analog
-    // (routes a normal wad asset like "gestures.tpl" to rom.wad). No data dir / absent asset -> not loaded.
-    GameFs fs;
-    if (!fs.open(dataDir)) return false;
-    std::vector<uint8_t> bytes;
-    if (!fs.read(kGestureFile, bytes)) return false;
-    return parse(bytes);
-}
+// GestureTemplates::load (the rom.wad read via GameFs) lives in tattoogesturedata_load.cpp so that callers which only
+// parse an in-memory image (e.g. unit tests feeding a synthetic gestures.tpl) do not have to link the engine file
+// system (os/gamefs + wad + datafile). The game and the real-asset test link both TUs; see port/CMakeLists.txt.
 
 int GestureTemplates::numDefinitions(int code) const {
     if (code < 0 || code >= numTemplates_) return 0;
