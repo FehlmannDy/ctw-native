@@ -54,6 +54,9 @@ public:
 private:
     // The panel rectangle in app (1024x768) space.
     void panelRect(int box, int& x, int& y, int& w, int& h) const;
+    // Blit SS_ScratchCard sprite `index` centred at design (cx,cy), scaled to fit a `cell`-px box (the revealed prize
+    // symbol). No-op if the sheet is missing.
+    void drawSymbolCentered(int index, float cx, float cy, float cell, float alpha, int W, int H) const;
     // Scratch the mask cell under app-space (ax,ay) for whatever panel contains it, then re-check that panel.
     void scratchAt(float ax, float ay);
     void toApp(int x, int y, int W, int H, float& ax, float& ay) const;
