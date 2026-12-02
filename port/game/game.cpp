@@ -1735,6 +1735,7 @@ void Game::tick() {
             return lo + (hi > lo ? (int)Rand32NonCritical((uint32_t)(hi - lo + 1)) : 0);
         });
     }
+    dealerMap_.tick(*this);   // street dealers: proximity dots for nearby ones, bag icons for discovered ones
     {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
         int touch[2], mx, my;
         const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;

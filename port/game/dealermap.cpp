@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 //
-// The street dealers' map presence. See dealermap.h. Loads the extracted dealer position table
-// (dealer_tables.bin: magic "CTWDLR01" + 81 x {x,y,z} Q20.12 int32) and adds one radar blip per dealer.
+// The street dealers' map presence + discovery. See dealermap.h. Loads the extracted dealer position table
+// (dealer_tables.bin: magic "CTWDLR01" + 81 x {x,y,z} Q20.12 int32) and, per frame, shows a blue proximity dot for a
+// nearby undiscovered dealer and the drug-bag icon for a discovered (dealt-with) one.
 #include "dealermap.h"
 #include "game.h"
 #include "os/datafile.h"
@@ -31,20 +32,66 @@ bool DealerMap::load(const std::vector<uint8_t>& bytes) {
     return true;
 }
 
-void DealerMap::showBlips(Game& game, bool on) {
-    if (on == blipped_)
-        return;
-    blipped_ = on;
-    for (int i = 0; i < count(); ++i) {
-        const int id = kBlipBase + i;
-        if (on) {
-            // cDealerInfo::Blip (0x923b5c) found-generic path: HUDImpl::AddBlip(pos, eMarkerRepresentation 4) +
-            // SetBlipSprite 0x17 (23) + SetSpritePalette 5, ChangeBlipStyle(style 9, eBlipStyle 1, scale 1.0).
-            game.addBlip(dealers_[i].pos, kBlipColour, id, 4);   // representation 4: radar only
-            for (RadarBlip& b : game.blips)
-                if (b.id == id) { b.sprite = 23; b.palette = 5; b.longRange = false; break; }
-        } else {
-            game.removeBlip(id);
-        }
+int DealerMap::discoveredCount() const {
+    int c = 0;
+    for (const Dealer& d : dealers_) c += d.found ? 1 : 0;
+    return c;
+}
+
+void DealerMap::setBlip(Game& game, int i, int8_t state) {
+    const int id = kBlipBase + i;
+    game.removeBlip(id);
+    Dealer& d = dealers_[i];
+    // Both the nearby dot and the discovered bag are AddBlip representation 4, then ChangeBlipStyle(palette 9, ...)
+    // -- palette 9 maps (marker_tables.bin) to colour 4 = (16,144,208), the blue the player sees. They differ only
+    // in the sprite: 19 (nearby, undiscovered) vs 23 (the discovered drug-bag contact). (cAmbDealer::SetBlip /
+    // cDealerInfo::Blip found-no-tip; the first ChangeBlipStyle arg is the palette, as in kena01/cutscene.)
+    if (state != 0) {
+        game.addBlip(d.pos, kBlipColour, id, 4);   // representation 4: radar + top screen
+        const int sprite = (state == 1) ? kDotSprite : kBagSprite;
+        for (RadarBlip& b : game.blips)
+            if (b.id == id) {
+                b.sprite = (int16_t)sprite;
+                b.palette = (uint8_t)kBlipPalette;         // 9 -> blue
+                b.markerColour = (uint8_t)(kBlipPalette - 5);
+                b.longRange = (state == 2);                // discovered contact kept at the radar edge when far
+                break;
+            }
     }
+    d.blipState = state;
+}
+
+void DealerMap::tick(Game& game) {
+    if (dealers_.empty())
+        return;
+    // cDealerInfo::Blip hides every dealer while a mission is active.
+    const bool missionActive = game.mission != nullptr;
+    const int32_t* p = game.player.pos;
+    for (int i = 0; i < count(); ++i) {
+        Dealer& d = dealers_[i];
+        int8_t want = 0;
+        if (!missionActive) {
+            if (d.found) {
+                want = 2;                               // discovered -> permanent bag icon
+            } else {
+                // cPositionList box test: nearby when |dx| and |dy| are both under the radius (Chebyshev, x/y only).
+                const float dx = (d.pos[0] - p[0]) / 4096.f, dy = (d.pos[1] - p[1]) / 4096.f;
+                if (dx > -kProximityRadius && dx < kProximityRadius &&
+                    dy > -kProximityRadius && dy < kProximityRadius)
+                    want = 1;                           // nearby -> proximity dot
+            }
+        }
+        if (want != d.blipState)
+            setBlip(game, i, want);
+    }
+}
+
+void DealerMap::discover(int i) {
+    if (i >= 0 && i < count())
+        dealers_[i].found = true;   // tick() swaps its proximity dot for the bag icon next frame
+}
+
+void DealerMap::revealAll(bool on) {
+    for (Dealer& d : dealers_)
+        d.found = on;               // tick() applies the blip change; dev reveal/clear of all bag icons
 }

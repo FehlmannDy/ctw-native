@@ -134,13 +134,13 @@ void DevMenu::build(Game& g) {
             g.openPda((int)pda::kAppTrade);
             status_ = "Opened the drug-trade screen.";
         });
-        action("Toggle dealers on the map (dev: reveal all 81)", [this, &g] {
-            // Dev reveal of all 81 street dealers (cAmbDealerHandler::Init positions). The game normally shows a
-            // dealer blip only once it is discovered or tipped; that discovery state is not ported, so this reveals
-            // them all at once for testing. Open the PDA map (0x4a) to see the spread.
-            const bool on = !g.dealerMap().blipped();
-            g.dealerMap().showBlips(g, on);
-            status_ = on ? "Dealers revealed on the map." : "Dealers hidden.";
+        action("Toggle dealers discovered (dev: reveal all 81 bag icons)", [this, &g] {
+            // Normally a dealer is hidden until you come near it (a proximity dot) and shows its bag icon only once
+            // discovered (dealt with). That discovery state is not persisted (the save found-byte array is unported),
+            // so this dev action marks every dealer discovered (or clears them) to reveal all the bag icons at once.
+            const bool on = g.dealerMap().discoveredCount() < g.dealerMap().count();
+            g.dealerMap().revealAll(on);
+            status_ = on ? "All dealers discovered (bag icons)." : "Dealers reset (undiscovered).";
         });
         break;
     }

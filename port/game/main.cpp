@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
     if (sequenceName) game.startSequence(sequenceName);
     if (missionName) game.startMission(missionName);   // (it reports a missing file itself)
     if (missionDemo && game.mission) game.mission->debugTrigger(game);   // dev: jump to the mission's set-piece
-    if (showDealers) game.dealerMap().showBlips(game, true);   // dev: reveal all street-dealer map blips
+    if (showDealers) game.dealerMap().revealAll(true);   // dev: mark all street dealers discovered (reveal bag icons)
     else if (newGame) game.newGameOrLoad();
     if (swapGroup >= 0) game.world.swaps().setState(swapGroup, swapState);
     for (const char* p = giveWeapons; p && *p;) {
