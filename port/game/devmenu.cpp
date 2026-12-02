@@ -355,6 +355,9 @@ void DevMenu::build(Game& g) {
         action("Empty the boot (play - flick open, drag papers, scrape the match, Esc to close)",
                [this, &g] { open_ = false; g.startEmptyBoot(); });
 
+        action("Magnetic crane (play - drag the joystick, tap the magnet, Esc to close)",
+               [this, &g] { open_ = false; g.startCrane(); });
+
         action("Drug van slash (play - swipe to cut, Esc to close)", [this, &g] { open_ = false; g.startDrugVanSlash(); });
         action("Scratch card - $4 (play - drag to scratch, Esc to close)", [this, &g] { open_ = false; g.startScratchCards(0); });
         action("Scratch card - $10 top-prize (play - drag to scratch)", [this, &g] { open_ = false; g.startScratchCards(1); });

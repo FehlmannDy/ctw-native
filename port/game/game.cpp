@@ -1798,6 +1798,7 @@ void Game::tick() {
         emptyBoot.process();
         if (emptyBoot.game().finished()) { emptyBoot.stop(); restoreCam(); }   // burned or gave up
     }
+    if (crane.active()) crane.process();   // the crane has no self-finish (Esc closes it); step its magnet-loop sfx
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
@@ -2422,6 +2423,18 @@ void Game::render(int W, int H) {
             mgPrevDown_ = down;
         }
     }
+    if (crane.active()) {   // dev-menu visual magnetic crane: drag the joystick to move the arm, tap the magnet button
+        crane.render(W, H);
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        if (!pauseOpen) {
+            const bool down = Host_MouseDown(0) != 0;
+            if (down && !mgPrevDown_) crane.onMouseDown(mx, my, W, H);
+            else if (down) crane.onMouseMove(mx, my, W, H);
+            else if (mgPrevDown_) crane.onMouseUp(mx, my, W, H);
+            mgPrevDown_ = down;
+        }
+    }
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);
@@ -2757,6 +2770,7 @@ bool Game::key(int k) {
     if (bombDisposal.active()) { if (k == SDL_SCANCODE_ESCAPE) { bombDisposal.stop(); restoreCam(); } return true; }
     if (scratchCards.active()) { if (k == SDL_SCANCODE_ESCAPE) { scratchCards.stop(); restoreCam(); } return true; }
     if (emptyBoot.active()) { if (k == SDL_SCANCODE_ESCAPE) { emptyBoot.game().quit(); emptyBoot.stop(); restoreCam(); } return true; }
+    if (crane.active()) { if (k == SDL_SCANCODE_ESCAPE) { crane.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) { setPause(true); return true; }
     if (radio.key(k, *this)) return true;
     if (WeaponHud_Key(*this, k)) return true;
@@ -2931,6 +2945,14 @@ void Game::startEmptyBoot() {   // dev-menu Minigames+: start the visual empty-t
     if (!emptyBoot.loaded()) emptyBoot.load(dataDir);
     emptyBoot.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
     emptyBoot.start();   // the process loop restores the camera when the logic finishes (burn done or gave up)
+    mgPrevDown_ = false;
+    startMinigameCam(0xA000);
+}
+
+void Game::startCrane() {   // dev-menu Minigames+: start the visual magnetic crane over the world
+    if (!crane.loaded()) crane.load(dataDir);
+    crane.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
+    crane.start();   // no self-finish: Esc (handleKey) stops the view and restores the camera
     mgPrevDown_ = false;
     startMinigameCam(0xA000);
 }
