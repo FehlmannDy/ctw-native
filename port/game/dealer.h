@@ -181,6 +181,59 @@ public:
     // sell price to mark a commodity as a profit or a loss to sell.
     int averagePaid(int idx) const;
 
+    // --- The safehouse drug stash ("les planques": cTradeManager's SEPARATE stash ccTradeInventory) --------------
+    // cTradeManager keeps two inventories: the player's held bag (modelled by inventory_ above) and a persistent
+    // stash the player deposits drugs into at a safehouse and withdraws later (GetStashInventory @0x008c3500 returns
+    // the stash object; GetPlayerInventory @0x008c26fc the held one). A stash slot stores a quantity (+8) and a
+    // running weighted-AVERAGE unit price (+0xa) -- not a cost-basis sum like the held bag -- exactly as
+    // cTradeManager::AddStashInventory (0x008c50a0) and RemoveStashInventory (0x008c52e0) maintain them. The stash
+    // has one slot per trade commodity (the cTradeItem table @0x010803dc is 6 entries, stride 0xc).
+    static constexpr int kStashSlots = 6;   // the 6 cTradeItem commodity slots
+
+    // Not ported: the stash's weighted storage CAPACITY (ccTradeInventory GetCurrStorage +0x60 / GetMaxStorage +0x62;
+    // PDAImpl::Get/SetStashCommodityCapacity 0x008b0f7c/0x008b0f50 -> ccTradeInventory::Get/SetMaxStorage). Each
+    // add/remove adjusts currStorage by the commodity's per-unit storage weight (cTradeItem +6), but that weight
+    // table is runtime .bss data (0x010803dc is not file-backed; cTradeManager::Init 0x008c3188 does not fill it), so
+    // it cannot be sourced faithfully -- and no ported caller reads currStorage/maxStorage (the stash UI app 0x36 and
+    // cTradeManager::Save/LoadInventory are absent). The quantity/average-price slot arithmetic below is independent
+    // of the capacity and is ported in full; a stand-in weight is not invented.
+
+    // PDAImpl::AddCommodityToStashInventory (0x008b1190) -> cTradeManager::AddStashInventory (0x008c50a0): add
+    // `quantity` units of commodity `idx` to the stash at unit price `price`. The slot's average becomes
+    // (oldQty*oldAvg + price*quantity) / (oldQty+quantity), unsigned-truncated (udiv @0x8c51cc), and the quantity
+    // accumulates. quantity 0 is a no-op (0x8c5118 cbz). Returns false only for an out-of-range idx.
+    bool addStash(int idx, uint16_t quantity, int price);
+
+    // PDAImpl::RemoveCommodityFromStashInventory (0x008b119c) -> cTradeManager::RemoveStashInventory (0x008c52e0):
+    // remove up to `quantity` units from stash slot `idx`. Clamped (0x8c5428 subs/b.ls, unsigned <=): if
+    // quantity >= held, the slot is emptied (both quantity and average set to 0); otherwise the quantity is
+    // decremented and the average price is left unchanged. Returns the quantity actually removed.
+    uint16_t removeStash(int idx, uint16_t quantity);
+
+    // PDAImpl::GetStashInventoryCommodityInfo (0x008b11a8) -> cTradeManager::GetStashInventory(id,q,p) (0x008c554c):
+    // the stash's held quantity / unit price for commodity `idx`. NOTE the original stash getter is buggy: it loads
+    // the slot's +8 (quantity) for BOTH out-params (0x8c567c and 0x8c5688 both read [slot+8]), whereas the player
+    // getter correctly reads +8 then +0xa (0x8c505c/0x8c5068). The copy-paste bug is preserved: *price returns the
+    // quantity, not the average. Returns whether the slot matched. Either out-param may be null.
+    bool getStashInfo(int idx, uint16_t* quantity, uint16_t* price) const;
+
+    uint16_t stashQuantityOf(int idx) const;    // just the stashed quantity (GetStashInventory outA)
+    uint16_t stashAveragePaid(int idx) const;   // the stash slot's stored average unit price (+0xa)
+    uint16_t stashTotal() const;                 // total units across all stash slots
+
+    // Deposit the player's ENTIRE held slot `idx` into the stash (the safehouse "stash the drugs" action; the stash
+    // UI app 0x36 is unported, so a deposit moves the whole slot at once). This is the pair the stash screen runs:
+    // RemoveCommodityFromPlayerInventory(idx) (clearHeld) + AddCommodityToStashInventory(idx, held, averagePaid).
+    // Returns the quantity deposited (0 if the slot was empty). No money moves.
+    uint16_t depositToStash(int idx);
+
+    // Withdraw the player's ENTIRE stashed slot `idx` back into the held bag:
+    // RemoveCommodityFromStashInventory(idx) + AddCommodityToPlayerInventory(idx, stashed, avg). The held side goes
+    // through the cInventory add (addStock), so the bag's 200-unit cap applies: if the bag cannot take the units the
+    // withdraw is refused and nothing moves (no partial transfer, the stash is left intact). Returns the quantity
+    // withdrawn (0 if the stash slot is empty or the bag is full). No money moves.
+    uint16_t withdrawFromStash(int idx);
+
     // cStockMarket::FinishedDeal buy-in ("bust") odds (0x009239b0): given the
     // total standard value of the drugs sold in a deal, the inclusive upper bound
     // N for RandomInt(0,N); the bust fires when the roll is 0. Higher value drugs
@@ -202,6 +255,10 @@ private:
     uint16_t heldTotal_ = 0;
     bool frozen_ = false;             // WorldImpl::FreezeStockMarket: updatePrices skips while set
     std::vector<TradeOffer> offers_;  // the dealer's type-1 BUY offers (cDealer type-1 list)
+
+    // ccTradeInventory stash slot: quantity (+8) and the running weighted-average unit price (+0xa).
+    struct StashSlot { uint16_t quantity = 0; uint16_t avgPrice = 0; };
+    StashSlot stash_[kStashSlots];    // cTradeManager's stash inventory (one slot per trade commodity)
 };
 
 } // namespace ctw

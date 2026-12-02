@@ -287,6 +287,100 @@ void testResetStandardPrices() {
     check(m.commodity(b).standardPrice == 50, "reset keeps price when base out of band");
 }
 
+// Seed the 6 trade commodities (the stash has one slot per commodity, index == drug order).
+void seedSixDrugs(DrugMarket& m) {
+    m.addCommodity(0x448, DrugTier::Cheap, 15);     // 0 Weed
+    m.addCommodity(0x44a, DrugTier::Cheap, 20);     // 1 Downers
+    m.addCommodity(0x44c, DrugTier::Mid, 175);      // 2 Ecstasy
+    m.addCommodity(0x44e, DrugTier::Mid, 190);      // 3 Acid
+    m.addCommodity(0x450, DrugTier::Expensive, 650);// 4 Heroin
+    m.addCommodity(0x452, DrugTier::Expensive, 725);// 5 Coke
+}
+
+void testStashAddAveragePriceWeighting() {
+    // cTradeManager::AddStashInventory (0x008c50a0): avg = (oldQty*oldAvg + price*qty)/(oldQty+qty), truncated.
+    DrugMarket m;
+    seedSixDrugs(m);
+    const int coke = 5;
+    check(m.addStash(coke, 2, 10), "addStash 2 @ 10");
+    check(m.stashQuantityOf(coke) == 2, "stash holds 2");
+    check(m.stashAveragePaid(coke) == 10, "stash average 10");
+    check(m.addStash(coke, 3, 20), "addStash 3 @ 20");
+    check(m.stashQuantityOf(coke) == 5, "stash accumulates to 5");
+    check(m.stashAveragePaid(coke) == 16, "weighted average (2*10 + 3*20)/5 = 16 (truncated)");
+    // qty 0 is a no-op; an out-of-range idx is rejected.
+    check(m.addStash(coke, 0, 999) && m.stashQuantityOf(coke) == 5, "addStash qty 0 is a no-op");
+    check(!m.addStash(6, 1, 1) && !m.addStash(-1, 1, 1), "addStash rejects out-of-range slots");
+    check(m.stashTotal() == 5, "stash total units 5");
+}
+
+void testStashRemoveClamped() {
+    // cTradeManager::RemoveStashInventory (0x008c52e0): clamped decrement; a partial remove keeps the average.
+    DrugMarket m;
+    seedSixDrugs(m);
+    const int coke = 5;
+    m.addStash(coke, 5, 16);
+    check(m.removeStash(coke, 3) == 3, "removeStash 3 of 5 returns 3");
+    check(m.stashQuantityOf(coke) == 2, "2 remain");
+    check(m.stashAveragePaid(coke) == 16, "average unchanged on a partial remove");
+    check(m.removeStash(coke, 5) == 2, "removeStash past held returns the held amount (2)");
+    check(m.stashQuantityOf(coke) == 0, "slot emptied");
+    check(m.stashAveragePaid(coke) == 0, "average cleared when the slot empties");
+    check(m.removeStash(coke, 1) == 0, "removeStash from an empty slot returns 0");
+}
+
+void testStashInfoGetterPreservesPriceBug() {
+    // GetStashInventoryCommodityInfo (0x008c554c): the original reads [slot+8] (quantity) for BOTH out-params.
+    DrugMarket m;
+    seedSixDrugs(m);
+    const int coke = 5;
+    m.addStash(coke, 4, 17);
+    uint16_t q = 0, p = 0;
+    check(m.getStashInfo(coke, &q, &p), "getStashInfo finds the slot");
+    check(q == 4, "out quantity is 4");
+    check(p == 4, "out 'price' is ALSO the quantity (original copy-paste bug preserved, not the average 17)");
+    check(!m.getStashInfo(6, &q, &p) && q == 0 && p == 0, "an out-of-range slot returns false and zeroes");
+}
+
+void testStashDepositWithdrawMovesHeldDrugs() {
+    // The safehouse deposit/withdraw: the state effect is the player bag down N / stash up N, and withdraw reverses
+    // it. This is cKEN_A03's end-of-mission "stash the Coke" beat and the dev-menu stash entries.
+    DrugMarket m;
+    seedSixDrugs(m);
+    const int coke = 5;
+    FakeWallet w(1000);
+    m.buy(w, coke, 7, 30);                     // player holds 7 Coke, cost basis 30/unit
+    check(m.quantityOf(coke) == 7 && m.heldTotal() == 7, "player holds 7 Coke");
+    check(m.stashQuantityOf(coke) == 0, "stash starts empty");
+
+    uint16_t dep = m.depositToStash(coke);     // RemovePlayer + AddStash
+    check(dep == 7, "deposited all 7");
+    check(m.quantityOf(coke) == 0 && m.heldTotal() == 0, "player bag down by 7 (now empty)");
+    check(m.stashQuantityOf(coke) == 7, "stash up by 7");
+    check(m.stashAveragePaid(coke) == 30, "stash carries the 30/unit average");
+    check(m.depositToStash(coke) == 0, "depositing an empty slot moves nothing");
+
+    uint16_t wd = m.withdrawFromStash(coke);   // RemoveStash + AddPlayer (through the held-bag add)
+    check(wd == 7, "withdrew all 7");
+    check(m.stashQuantityOf(coke) == 0, "stash back to empty");
+    check(m.quantityOf(coke) == 7 && m.heldTotal() == 7, "player bag restored to 7 (withdraw reverses deposit)");
+    check(m.withdrawFromStash(coke) == 0, "withdrawing an empty stash slot moves nothing");
+}
+
+void testStashWithdrawRefusedWhenBagFull() {
+    // The held side goes through the cInventory add (200-unit cap). A withdraw that would overflow the bag is
+    // refused and nothing moves -- the stash is left intact.
+    DrugMarket m;
+    seedSixDrugs(m);
+    const int weed = 0, coke = 5;
+    FakeWallet w(1000000);
+    m.buy(w, weed, 198, 1);                    // bag nearly full (198 of 200)
+    m.addStash(coke, 5, 40);                   // 5 Coke waiting in the stash
+    check(m.withdrawFromStash(coke) == 0, "withdraw of 5 into a bag with room for 2 is refused");
+    check(m.stashQuantityOf(coke) == 5, "the stash is untouched by the refused withdraw");
+    check(m.quantityOf(coke) == 0 && m.heldTotal() == 198, "the held bag is untouched");
+}
+
 void testBustUpperBound() {
     check(DrugMarket::bustUpperBound(0) == -1, "no bust roll for zero value");
     check(DrugMarket::bustUpperBound(50) == 50, "value<100 -> 50");
@@ -315,6 +409,11 @@ int main() {
     testSellCreditsMoneyAndReducesInventory();
     testAveragePaidTracksCostBasis();
     testSellClampsToHeld();
+    testStashAddAveragePriceWeighting();
+    testStashRemoveClamped();
+    testStashInfoGetterPreservesPriceBug();
+    testStashDepositWithdrawMovesHeldDrugs();
+    testStashWithdrawRefusedWhenBagFull();
     testPriceFluctuationWithinBand();
     testResetStandardPrices();
     testBustUpperBound();

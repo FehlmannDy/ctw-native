@@ -100,7 +100,9 @@ public:
         // freeze the market. RemoveCommodityFrom{Player,Stash}Inventory clears 0x448/0x44a/0x44c/0x44e (slots 0..3);
         // AddCommodityToStashInventory(0x44e, 5, 0x14); SetStandardPrice(0x44e, 0x19); FreezeStockMarket(1).
         auto& market = g_->drugMarket();
-        for (int i = 0; i <= kAcid; ++i) market.clearHeld(i);   // 0 Weed, 1 Downers, 2 Ecstasy, 3 Acid
+        // RemoveCommodityFrom{Player,Stash}Inventory for 0x448/0x44a/0x44c/0x44e (indices 0..3): clear the deal drugs
+        // from BOTH the held bag and the persistent stash (so a prior run's stashed deal drugs do not carry over).
+        for (int i = 0; i <= kAcid; ++i) { market.clearHeld(i); market.removeStash(i, 0xFFFF); }
         market.addStock(kAcid, kStashQty, kAcidSeedPrice);      // seed 5 Acid, cost basis 20
         market.setStandardPrice(kAcid, kAcidStandardPrice);     // pin Acid's sell price to 25
         market.freezeMarket(true);                              // FreezeStockMarket(1): prices held for the deal
@@ -222,10 +224,12 @@ private:
         g_->removeBlip(kSafehouseBlip);
         g_->gps.clearScripted(true);
         g_->wanted.scriptSetLevel(0, false, true, true);   // PlayerExitingSafehouseAtEnd: SetWantedLevel(0)
-        // CheckPlayerHasStashedTheDrugs (0x00ad2ba0): the pass needs the Coke stashed (player inv 0x452 == 0). The
-        // safehouse drug-stash app (0x36) is not ported, so reaching the safehouse deposits the deal's Coke into the
-        // stash (clearHeld) -- the player-visible effect of stashing.
-        g_->drugMarket().clearHeld(kCoke);
+        // CheckPlayerHasStashedTheDrugs (0x00ad2ba0, verified: GetPlayerInventoryCommodityInfo(0x452) == 0): the pass
+        // needs the Coke out of the held bag. The stash UI app (0x36) is not ported, so reaching the safehouse runs
+        // the deposit for the player: the held Coke moves INTO the persistent stash (RemoveCommodityFromPlayer +
+        // AddCommodityToStash), rather than vanishing -- it can be withdrawn again (dev menu). The held Coke hits 0,
+        // which is what the completion gate reads.
+        g_->drugMarket().depositToStash(kCoke);
         passed();
     }
 
