@@ -61,6 +61,7 @@
 #include "craneview.h"
 #include "tattooparlour.h"
 #include "tattooingapp.h"
+#include "tattooview.h"
 #include "tattoogesturedata.h"
 #include "doors.h"
 #include "garages.h"
@@ -395,9 +396,12 @@ public:
     // The stylus tattoo-tracing minigame (tattooingapp.h): one design's gesture walk, driven by the mouse, whose
     // flawless-design count feeds applyTattooParlourResult. The templates come from rom.wad "gestures.tpl" (loaded once).
     tattoo::TattooingApp tattooApp;
+    TattooView tattooView_;
+    bool tattooViewLoaded_ = false;
     tattoogesturedata::GestureTemplates tattooTemplates_;
     bool tattooTemplatesLoaded_ = false;
     bool tattooOn_ = false;
+    int tattooOutro_ = 0;   // frames remaining to show the finished tattoo before the minigame closes
     void startSafeCrack();
     void startDrugVanSlash();
     void startBombDisposal();

@@ -2436,33 +2436,10 @@ void Game::render(int W, int H) {
         }
     }
     if (tattooOn_) {   // dev-menu tattoo tracing: trace the current gesture's guide with the mouse, Esc to finish
-        // The app emits its guide polyline in the original's 1024x768 design space (anchors 0x100 + col*0x1e, 0x80);
-        // map it onto the window. The recogniser normalises each stroke (ConvertToTemplateCoords), so the raw window-
-        // pixel mouse trace is scored shape-only against the template -- the on-screen scale is purely the visual guide.
-        const float sx = static_cast<float>(W) / 1024.0f, sy = static_cast<float>(H) / 768.0f;
-        Hud_Begin(W, H);
-        tattooApp.onDrawPolyline = [sx, sy](const std::vector<tattoogesture::Point>& poly) {
-            uint32_t col = 0xF0C040FFu;   // the shape to trace: a run of dots (opaque gold) along the template polyline
-            for (size_t i = 0; i + 1 < poly.size(); ++i) {
-                const float x0 = poly[i].x * sx, y0 = poly[i].y * sy;
-                const float x1 = poly[i + 1].x * sx, y1 = poly[i + 1].y * sy;
-                const float dx = x1 - x0, dy = y1 - y0;
-                const int steps = std::max(1, (int)(std::max(std::fabs(dx), std::fabs(dy)) / 6.0f));
-                for (int s = 0; s <= steps; ++s) {
-                    const float t = (float)s / (float)steps;
-                    Hud_Rect(x0 + dx * t - 2.0f, y0 + dy * t - 2.0f, 4.0f, 4.0f, col);
-                }
-            }
-            if (!poly.empty())   // mark the start point larger
-                Hud_Rect(poly.front().x * sx - 5.0f, poly.front().y * sy - 5.0f, 10.0f, 10.0f, 0x40FF60FFu);
-        };
-        tattooApp.onDrawProgress = [sx, sy](int gp, int tot, int step) {
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "Tattoo  gesture %d/%d   passed %d", step + 1, tot, gp);
-            Hud_Text(40.0f * sx, 40.0f * sy, 1.5f, 0xFFFFFFFFu, buf);
-        };
-        tattooApp.render();
-        Hud_End();
+        // The real cTattooingApp scene: the body-area skin bg + the design's SS_Tattoo{n} pieces (revealed as gestures
+        // pass) + the current gesture's SS_TattooGesture{n} guide shape. The recogniser normalises each stroke
+        // (ConvertToTemplateCoords), so the raw window-pixel mouse trace is scored shape-only against the template.
+        tattooView_.render(tattooApp, W, H);
         tattooApp.process();
         int mx, my;
         Host_GetMouse(&mx, &my);
@@ -2473,10 +2450,11 @@ void Game::render(int W, int H) {
             else if (mgPrevDown_) tattooApp.onPenUp();                    // release -> judge + advance
             mgPrevDown_ = down;
         }
-        if (tattooApp.isDone()) {   // design complete: credit the flawless-design count to the parlour reward, then close
-            applyTattooParlourResult(tattooApp.passes());
-            tattooOn_ = false;
-            restoreCam();
+        if (tattooApp.isDone()) {   // design complete: hold on the finished tattoo for the outro, then credit + close
+            // cTattooingApp EndGame has a +0x19c reveal/outro window (finishDelay_ 0x64); hold so the fully-inked
+            // design is visible before the parlour reward is credited and the minigame closes.
+            if (tattooOutro_ == 0) { applyTattooParlourResult(tattooApp.passes()); tattooOutro_ = 0x64; }
+            if (--tattooOutro_ <= 0) { tattooOutro_ = 0; tattooOn_ = false; restoreCam(); }
         }
     }
     renderMissionHud(W, H);     // the screen fade and the objective line
@@ -3025,6 +3003,9 @@ void Game::startTattooTracing(int design) {   // dev-menu Minigames+: play one t
     // cTattooingApp::Init loads the gesture templates once (cGestureManager::LoadGestureFile "gestures.tpl" from
     // rom.wad); if the asset is missing the walk's targets are empty and no gesture can pass (reward stays 0).
     if (!tattooTemplatesLoaded_) tattooTemplatesLoaded_ = tattooTemplates_.load(dataDir);
+    // The real cTattooingApp art: the body-area skin bg + the design's SS_Tattoo{n} pieces + SS_TattooGesture{n} guides.
+    if (!tattooViewLoaded_) tattooViewLoaded_ = tattooView_.load(dataDir);
+    tattooView_.setDesign(design, 0);   // area 0 (bg 0xBF); the dev play always starts at the first body area
     // The per-gesture pass/pain SFX (cAudio::PlaySfx 0x23a/0x239) are left unwired: the port's HUD sound path keys off
     // its own sample set, not the original's raw cAudio ids, so routing them would be a guessed mapping. The minigame
     // is fully playable without them (visual guide + reward), and the hooks stay available if the ids are confirmed.
@@ -3033,6 +3014,7 @@ void Game::startTattooTracing(int design) {   // dev-menu Minigames+: play one t
     tattooApp.resetSession();            // +0x1a8 session counter zeroed for this single-design dev play
     tattooApp.start(design, tattooTemplates_);
     tattooOn_ = true;
+    tattooOutro_ = 0;
     mgPrevDown_ = false;
     startMinigameCam(0xA000);
 }
