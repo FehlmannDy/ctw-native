@@ -2480,15 +2480,19 @@ void Game::render(int W, int H) {
         const float tod = Plugins_HostApi().get_time_of_day();
         const int hour = (int)tod, minute = (int)((tod - (float)hour) * 60.f);
         pda.process(minute, hour);
-        {   // the title-bar heading from the current app's GXT id (cPdaApp::AddHeading): home 0x8a, Stats 0x43,
-            // Map 0x49, Contacts 0x3e, Email 0x47 -- all GlobalText, resolved via pdaGxt (e_main.gxt).
-            int titleId = 0x8a;
+        {   // the title-bar heading from the current app (cPdaApp::AddHeading). The HOSTED apps read GlobalText
+            // (e_main.gxt) via pdaGxt: Stats 0x43, Map 0x49 ("GPS"), Contacts 0x3e, Email 0x47. The HOME page
+            // (cDesktopEx::Init, 0x75ceb4) instead reads PDAText (e_pda.gxt) id 0x8a = "Desktop" -- a different GXT
+            // table (0x8a in e_main.gxt is a junk glyph). The PDA text table stores that UI label at position 0x8a
+            // (outside the gid-0x52f help-tip range pdaText() maps), so it is read directly here.
             const int helpApp = pda.homeOpen() ? (int)pda::kAppNone : pda.targetApp();
-            if (!pda.homeOpen()) {
-                titleId = helpApp == (int)pda::kAppStats ? 0x43 : helpApp == (int)pda::kAppMap ? 0x49
+            if (pda.homeOpen()) {
+                pda.setTitle(0x8a < (int)pdaText_.size() ? pdaText_[0x8a] : std::u16string());
+            } else {
+                const int titleId = helpApp == (int)pda::kAppStats ? 0x43 : helpApp == (int)pda::kAppMap ? 0x49
                         : helpApp == (int)pda::kAppContacts ? 0x3e : helpApp == (int)pda::kAppEmail ? 0x47 : 0x8a;
+                pda.setTitle(pdaGxt((uint16_t)titleId));
             }
-            pda.setTitle(pdaGxt((uint16_t)titleId));
             // cPdaHelpManager::AddHelpTip: when the hosted app changes, re-register its contextual-help tips (the real
             // per-app (screen,x,y,gxtId,pos) from the binary; text from e_pda.gxt). The "i" arms itself once tips exist.
             if (helpApp != pdaHelpApp_) {
