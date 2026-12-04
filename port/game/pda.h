@@ -229,9 +229,12 @@ public:
     // RUNTIME value: cPdaTheme::SetupBG reads it from cResourceManager's directory object (*(0xdce000+0xa88)+0x34),
     // which is NOT a static constant (0xdcea88 is zero-init .bss, set at load time) and is not reachable through the
     // current Assets API. So the orchestrator must supply it: it is a single u16 read from the user's OWN game.pak
-    // directory (the Porter can dump it), nothing fabricated here. bezelIndex defaults to the binary's 0x59.
+    // directory (the Porter can dump it), nothing fabricated here. bezelIndex defaults to 0x10: cPda::SetCenteredPda
+    // (0x7a0a94) reads the surround texId as the u16 at byte offset 0x20 of the theme-table resource, i.e. table index
+    // 0x20/2 = 0x10 = resource 0xf7c (the flat landscape phone frame). Index 0x59 is the screen triangle pattern
+    // (0xfc5), not the body -- the earlier 0x59 default was a mis-identification.
     // Requires Assets_Open(dataDir) to have run first (Game::init already opens game.pak/dxt.bin).
-    bool loadBody(const std::string& dataDir, int themeTableResId, int bezelIndex = 0x59);
+    bool loadBody(const std::string& dataDir, int themeTableResId, int bezelIndex = 0x10);
     bool bodyLoaded() const { return bodyTexture_ != 0; }
 
     bool isAppRunning() const;        // cPda::IsAppRunning

@@ -9,6 +9,7 @@
 #include "gfx/assets.h"      // engine resource/texture loader (loadBody: the DXT phone bezel from game.pak)
 #include "os/datafile.h"
 #include "os/gamefs.h"
+#include "os/os.h"           // OS_ScreenGetWidth/Height for the device-screen GL scissor rect
 #include "os/pak.h"          // Assets_Pak().read() for the theme texture-id table resource
 #include <glad/gl.h>
 #include <stb_image.h>
@@ -24,6 +25,11 @@ uint16_t u16le(const std::vector<uint8_t>& t, int i) {
     const size_t o = static_cast<size_t>(i) * 2;
     return (o + 1 < t.size()) ? static_cast<uint16_t>(t[o] | (t[o + 1] << 8)) : 0;
 }
+
+// The device "screen" hole, in the PDA's 1024x768 space: cPda::Render's SetScissorRegion / RenderPhoneSurround black
+// quad = (272,224) 480x320 (0x110..0x2f0, 0xe0..0x220). The hosted app is clipped to this and its 1024x768 UI scaled
+// into it (SetupZoomProjectionMatrix), matching the screen window of the 0xf7c frame.
+constexpr float kScreenX = 272.f, kScreenY = 224.f, kScreenW = 480.f, kScreenH = 320.f;
 // Draw one SS_AlwaysLoaded sprite by its index, reproducing GameplayHud::sprite (gamehud.cpp): the loose
 // ss_alwaysloaded.png is 2x the sheet's layout space (SpriteSet::pngScaleFor), so texels are the stored
 // coordinate doubled; vertices span the sprite's own size about its stored offX/offY handle, in the HUD's
@@ -1027,10 +1033,31 @@ void Pda::render(int width, int height) const {
         }
     }
 
-    // Note: the loadBody() "bezel" (theme table index 0x59) is actually the screen's triangle PATTERN, not a phone
-    // body -- the dark pattern backdrop (SS_AlwaysLoaded id 0x79, drawn above) already provides it, so drawBody() is
-    // not called here. The grey tilted phone "coque" in the original is a 3D-rendered device (a phone model with the
-    // screen as a render-target texture), not a flat image, so it is not reproducible by a flat blit (see notes).
+    // The device frame: cPda::RenderPhoneSurround (0x7a1b98) draws the loadBody() bezel -- theme-table[0x10] = resource
+    // 0xf7c, a FLAT landscape phone frame (black body + screen window + home button + speaker) -- over the 1024x768 PDA
+    // space, then fills the screen hole black. (The earlier note here claimed the coque was a 3D-rendered device with no
+    // flat texture and disabled this; that mis-identified 0xf7c as the index-0x59 triangle pattern -- see loadBody.)
+    const bool framed = !fullApp && bodyTexture_ != 0;
+    if (framed) {
+        drawBody();                                                   // the phone frame (res 0xf7c)
+        Hud_Rect(kScreenX, kScreenY, kScreenW, kScreenH, 0x000000FFu);   // RenderPhoneSurround's black screen fill
+    }
+
+    // Confine the hosted app + screen chrome to the 480x320 device-screen hole: a GL scissor plus a modelview map of the
+    // 1024x768 UI space into (272,224)-(752,544), reproducing cPda::Render's EnableScissorTest + SetScissorRegion and
+    // SetupZoomProjectionMatrix (the engine scissors and scales the 1024x768 UI into the hole via projection; no RTT).
+    if (framed) {
+        const int sw = static_cast<int>(OS_ScreenGetWidth()), sh = static_cast<int>(OS_ScreenGetHeight());
+        if (sw > 0 && sh > 0) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(static_cast<int>(kScreenX / 1024.f * sw), static_cast<int>(sh - (kScreenY + kScreenH) / 768.f * sh),
+                      static_cast<int>(kScreenW / 1024.f * sw), static_cast<int>(kScreenH / 768.f * sh));
+        }
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glTranslatef(kScreenX, kScreenY, 0.f);
+        glScalef(kScreenW / 1024.f, kScreenH / 768.f, 1.f);
+    }
 
     if (app_)
         app_->onRender(width, height);
@@ -1111,6 +1138,12 @@ void Pda::render(int width, int height) const {
         std::snprintf(buf, sizeof(buf), "%02d:%02d", clockHour_, clockMinute_);
         const float clockX = static_cast<float>(952 + he);
         Hud_Text(clockX, 20.f, 1.25f, 0xFFFFFFFFu, buf);
+    }
+
+    if (framed) {   // leave the device-screen scissor/scale: the open/close fades below cover the whole window
+        glMatrixMode(GL_MODELVIEW);
+        glPopMatrix();
+        glDisable(GL_SCISSOR_TEST);
     }
 
     if (loadingShown_ && loadingAlpha_ > 0.f) {

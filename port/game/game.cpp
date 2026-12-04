@@ -1773,6 +1773,12 @@ void Game::tick() {
         const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
         int px = mx, py = my;
         TransformTouch(4, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), px, py);   // mode 4: 1024x768 stretched
+        if (pda.bodyLoaded()) {
+            // The framed PDA confines the app to the 480x320 device-screen hole (272,224)-(752,544); map the touch from
+            // the 1024x768 window space into that hole's own 1024x768 UI space so clicks line up with the scaled UI.
+            px = (int)((px - 272) / 480.f * 1024.f);
+            py = (int)((py - 224) / 320.f * 768.f);
+        }
         pda::Touch t;
         t.down = down;
         t.pressed = down && !pdaTouchPrev_;   // the press (down) edge = a click this frame
