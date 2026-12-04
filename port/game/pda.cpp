@@ -840,13 +840,13 @@ void Pda::handleTouch(const Touch& t) {
     if (homeOpen_) {
         // Hit-test the app-icon carousel (the layout MUST match drawGallery): icons sit on a horizontal strip whose
         // centre slot is the current selection. A click picks the icon under the cursor and opens it if it is ported.
-        const float sy = 224.f, sh = 320.f;
-        const float cx = 272.f + 480.f * 0.5f, cy = sy + sh * 0.44f, slot = 112.f;
+        const float sy = 0.f, sh = 768.f;   // the 1024x768 UI space (matches drawGallery; touch is remapped into it)
+        const float cx = 1024.f * 0.5f, cy = sy + sh * 0.44f, slot = 239.f;
         const float baseX = cx - gallerySel_ * slot;
         const float rel = (t.x - baseX) / slot;
         const int i = (int)(rel + (rel >= 0.f ? 0.5f : -0.5f));   // the nearest icon slot to the cursor
         const float dy = t.y - cy;
-        if (i >= 0 && i < kGalleryCount && dy > -58.f && dy < 58.f && t.pressed) {
+        if (i >= 0 && i < kGalleryCount && dy > -124.f && dy < 124.f && t.pressed) {
             gallerySel_ = i;
             if (kGallery[i].ported) { homeOpen_ = false; pdaSfx(0x145); loadApp(kGallery[i].appId); }
             else pdaSfx(0x19d);
@@ -911,8 +911,11 @@ void Pda::drawGallery(int width, int height) const {
     // ReOrderButtons scroll math is not recovered, so this draws a clean horizontal carousel of the REAL SS_Icons
     // sprites in the REAL order: the selected icon is centred and enlarged, its neighbours flank it, the strip
     // scrolls with the selection, and the selected app's name sits below (documented layout approximation).
-    const float sx = 272.f, sy = 224.f, sw = 480.f, sh = 320.f;
-    const float cx = sx + sw * 0.5f, cy = sy + sh * 0.44f, slot = 112.f;
+    // The gallery is authored in the PDA's 1024x768 UI space, like the hosted apps and the title bar: render() wraps
+    // this in the 1024x768 -> 480x320 screen-hole scale, so (0,0,1024,768) fills the device screen. (The gallery used
+    // to use the hole rect directly, which under the hole scale left it squished into the screen's centre.)
+    const float sx = 0.f, sy = 0.f, sw = 1024.f, sh = 768.f;
+    const float cx = sx + sw * 0.5f, cy = sy + sh * 0.44f, slot = 239.f;
     const int n = kGalleryCount;
     const float baseX = cx - gallerySel_ * slot;   // scroll so the selected disc is centred
 
@@ -921,8 +924,8 @@ void Pda::drawGallery(int width, int height) const {
         if (ix < sx - slot || ix > sx + sw + slot) continue;   // off the screen strip
         const bool sel = (i == gallerySel_);
         const float a = kGallery[i].ported ? 1.f : 0.5f;
-        const float r = sel ? 48.f : 34.f;
-        if (sel) fillDisc(ix, cy, r + 9.f, 1.f, 1.f, 1.f, 0.22f);   // white glow halo on the selected icon
+        const float r = sel ? 102.f : 72.f;
+        if (sel) fillDisc(ix, cy, r + 19.f, 1.f, 1.f, 1.f, 0.22f);   // white glow halo on the selected icon
         const float grey = sel ? 0.60f : 0.34f;                     // the circular disc (selected is lighter)
         fillDisc(ix, cy, r, grey, grey, grey, a);
         // the real SS_Icons symbol, centred on the disc and scaled to fit it
@@ -940,19 +943,19 @@ void Pda::drawGallery(int width, int height) const {
     // The focused app's name (and an "unavailable" note for the blocked apps) below the strip.
     if (gallerySel_ >= 0 && gallerySel_ < n) {
         const GalleryEntry& g = kGallery[gallerySel_];
-        const float ns = 1.2f;
-        Hud_Text(cx - Hud_TextWidth(g.name, ns) * 0.5f, cy + 66.f, ns,
+        const float ns = 2.56f;
+        Hud_Text(cx - Hud_TextWidth(g.name, ns) * 0.5f, cy + 141.f, ns,
                  g.ported ? 0xFFFFFFFFu : 0x9AAAB4FFu, g.name);
         if (!g.ported)
-            Hud_Text(cx - Hud_TextWidth("indisponible", 0.7f) * 0.5f, cy + 92.f, 0.7f, 0x70808AFFu, "indisponible");
+            Hud_Text(cx - Hud_TextWidth("indisponible", 1.49f) * 0.5f, cy + 196.f, 1.49f, 0x70808AFFu, "indisponible");
     }
 
     // Pagination dots along the bottom (one per app; the selected one brighter + larger), like the real home.
-    const float py = sy + sh - 24.f, gap = 15.f, totalW = (n - 1) * gap;
+    const float py = sy + sh - 51.f, gap = 32.f, totalW = (n - 1) * gap;
     for (int i = 0; i < n; ++i) {
         const bool on = (i == gallerySel_);
         const float v = on ? 1.f : 0.45f;
-        fillDisc(cx - totalW * 0.5f + i * gap, py, on ? 4.f : 2.5f, v, v, v, on ? 1.f : 0.7f);
+        fillDisc(cx - totalW * 0.5f + i * gap, py, on ? 8.5f : 5.3f, v, v, v, on ? 1.f : 0.7f);
     }
 }
 
