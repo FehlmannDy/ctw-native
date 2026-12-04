@@ -32,8 +32,15 @@ public:
     // SS_MagneticCrane.bin sprite SET indices (observation; SetupControlSprites 0x80d390). idx = entry offset / 0x10.
     static constexpr int kSprJoystick   = 13;   // joystick handle (field 0x190), init pos (611,598), the arm centre
     static constexpr int kSprArmHead    = 21;   // arm/claw head (field 0x1d0), init pos (609,596); rides the column
-    static constexpr int kSprButtonOff  = 7;    // magnet button (field 0x1b8), pos (841,638) = box top-left, magnet off
-    static constexpr int kSprButtonOn   = 3;    // magnet button variant drawn when the magnet is on (field 0x220!=0)
+    static constexpr int kSprButtonOff  = 7;    // magnet button (field 0x1b8) OFF art; runtime toggle paints this off
+    static constexpr int kSprButtonOn   = 6;    // magnet button ON art painted by the runtime toggle (Process/OnPress
+                                                // SetSpriteData idx 6 @0x80e14c; idx 3 is only the setup start-on cell)
+    // Lever (field 0x190) tilt frames, reassigned by column in Process (0x80dea4): 5 frames, NON-monotonic l->r.
+    static constexpr int kSprLeverFarL  = 12;   // col <= 598
+    static constexpr int kSprLeverNearL = 11;   // 598 < col < 608
+    static constexpr int kSprLeverMid   = 13;   // 608 <= col < 615 (rest, centre 611)
+    static constexpr int kSprLeverNearR = 14;   // 615 <= col < 624
+    static constexpr int kSprLeverFarR  = 15;   // col >= 624
     static constexpr int kSprPanelHi    = 17;   // decorative panel (field 0x198), pos (376,198)
     static constexpr int kSprPanelLo    = 16;   // decorative panel (field 0x1a0), pos (376,198)
     static constexpr int kSprGauge      = 8;    // gauge/plate (field 0x1a8), pos (841,552)
