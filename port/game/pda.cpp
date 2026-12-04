@@ -19,21 +19,28 @@
 namespace pda {
 
 namespace {
+// Little-endian u16 at entry i of a flat u16 table (pak directory / slot table).
+uint16_t u16le(const std::vector<uint8_t>& t, int i) {
+    const size_t o = static_cast<size_t>(i) * 2;
+    return (o + 1 < t.size()) ? static_cast<uint16_t>(t[o] | (t[o + 1] << 8)) : 0;
+}
 // Draw one SS_AlwaysLoaded sprite by its index, reproducing GameplayHud::sprite (gamehud.cpp): the loose
 // ss_alwaysloaded.png is 2x the sheet's layout space (SpriteSet::pngScaleFor), so texels are the stored
 // coordinate doubled; vertices span the sprite's own size about its stored offX/offY handle, in the HUD's
 // top-left pixel space. No rotation is needed for the full-screen PDA background.
+// texelScale maps a stored layout coordinate to an atlas texel: the loose ss_*.png atlases are 2x the sheet layout
+// (SpriteSet::pngScaleFor), so 2.0; a native game.pak sheet resource (e.g. the icon atlas 0xaf9) is 1x, so 1.0.
 void drawAlwaysLoadedSprite(const SpriteSet& set, unsigned texture, int texW, int texH, int index,
-                            float x, float y, float scale, float alpha, uint32_t tint) {
+                            float x, float y, float scale, float alpha, uint32_t tint, float texelScale = 2.f) {
     if (texture == 0 || texW <= 0 || texH <= 0) return;
     if (index < 0 || index >= (int)set.sprites().size()) return;
     const SpriteDef& d = set.sprites()[index];
     const float w = d.w + 1.f, h = d.h + 1.f;   // cSprite::CalculateVerts includes the last stored pixel
-    if ((d.x + w) * 2 > texW || (d.y + h) * 2 > texH) return;
+    if ((d.x + w) * texelScale > texW || (d.y + h) * texelScale > texH) return;
     const float vx[4] = {-(float)d.offX, w - d.offX, w - d.offX, -(float)d.offX};
     const float vy[4] = {-(float)d.offY, -(float)d.offY, h - d.offY, h - d.offY};
-    const float u[4] = {d.x * 2.f, (d.x + w) * 2.f, (d.x + w) * 2.f, d.x * 2.f};
-    const float v[4] = {d.y * 2.f, d.y * 2.f, (d.y + h) * 2.f, (d.y + h) * 2.f};
+    const float u[4] = {d.x * texelScale, (d.x + w) * texelScale, (d.x + w) * texelScale, d.x * texelScale};
+    const float v[4] = {d.y * texelScale, d.y * texelScale, (d.y + h) * texelScale, (d.y + h) * texelScale};
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, texture);
     glColor4f((tint >> 24) / 255.f, (tint >> 16 & 0xFF) / 255.f, (tint >> 8 & 0xFF) / 255.f,
@@ -426,8 +433,10 @@ void Pda::drawPdaSprite(int index, float x, float y, float scale, float alpha, u
     drawAlwaysLoadedSprite(pdaSheet_, pdaTexture_, pdaTexW_, pdaTexH_, index, x, y, scale, alpha, tint);
 }
 
-// SS_Icons.bin + ss_icons.png: the HOME app-launcher icon atlas (cDesktopEx's cSpriteDataSet("SS_Icons.bin")).
-// Same pipeline as loadTheme: defs through GameFs (ROM.WAD), pixels from the loose png, uploaded as a GL texture.
+// SS_Icons.bin + its atlas: the HOME app-launcher icon set (cDesktopEx's cSpriteDataSet("SS_Icons.bin")). The defs come
+// from ROM.WAD; the atlas is the game.pak resource the gGameDir[23] slot table maps the sheet's slot to -- SS_Icons'
+// sprites ride sheet slot 4, which resolves to resource 0xaf9 (the icon atlas, a PNG resource). This decodes the user's
+// OWN game.pak at run time, exactly like the minigame sprite views, instead of a loose extracted ss_icons.png.
 bool Pda::loadIcons(const std::string& dataDir) {
     if (iconTexture_) glDeleteTextures(1, &iconTexture_);
     iconTexture_ = 0;
@@ -435,14 +444,32 @@ bool Pda::loadIcons(const std::string& dataDir) {
     iconSheet_ = SpriteSet{};
 
     GameFs fs;
-    std::vector<uint8_t> defs, png;
+    std::vector<uint8_t> defs;
     if (!fs.open(dataDir) || !fs.read("SS_Icons.bin", defs) || !iconSheet_.parse(defs) ||
-        !Data_ReadAll(dataDir + "/ss_icons.png", png)) {
+        iconSheet_.sprites().empty()) {
         iconSheet_ = SpriteSet{};
         return false;
     }
+    // Resolve the atlas resource: gGameDir[23] slot table, entry (sheetSlot + 1) -> game.pak resource id.
+    std::vector<uint8_t> directory, slots, res;
+    if (!Assets_Pak().read(0, directory) || directory.size() < 24 * 2 ||
+        !Assets_Pak().read(u16le(directory, 23), slots)) {
+        iconSheet_ = SpriteSet{};
+        return false;
+    }
+    const int resId = u16le(slots, iconSheet_.sprites()[0].sheetSlot + 1);
+    if (!Assets_Pak().read(resId, res) || res.size() < 12) {
+        iconSheet_ = SpriteSet{};
+        return false;
+    }
+    // Resource header {u16 w, h, fmt; u16 pad; u32 size}; the icon atlas ships as a PNG resource (fmt 0xBEEF).
+    const uint16_t fmt = u16le(res, 2);
+    const uint32_t size = static_cast<uint32_t>(res[8] | (res[9] << 8) | (res[10] << 16) | (res[11] << 24));
+    const size_t avail = res.size() - 12;
+    if (fmt != 0xBEEF) { iconSheet_ = SpriteSet{}; return false; }
     int channels;
-    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &iconTexW_, &iconTexH_, &channels, 4);
+    unsigned char* pixels = stbi_load_from_memory(res.data() + 12, static_cast<int>(size < avail ? size : avail),
+                                                  &iconTexW_, &iconTexH_, &channels, 4);
     if (!pixels) {
         iconSheet_ = SpriteSet{};
         iconTexW_ = iconTexH_ = 0;
@@ -460,7 +487,8 @@ bool Pda::loadIcons(const std::string& dataDir) {
 }
 
 void Pda::drawIconSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
-    drawAlwaysLoadedSprite(iconSheet_, iconTexture_, iconTexW_, iconTexH_, index, x, y, scale, alpha, tint);
+    // The icon atlas is the native game.pak resource (0xaf9), 1x the sheet layout -> texelScale 1.0.
+    drawAlwaysLoadedSprite(iconSheet_, iconTexture_, iconTexW_, iconTexH_, index, x, y, scale, alpha, tint, 1.f);
 }
 
 // ---------------------------------------------------------------------------
