@@ -42,21 +42,15 @@ using ctw::crane::MagneticCrane;
 
 // SetupControlSprites (0x80d390) screen positions, app space (observation). The joystick/arm ride the live column;
 // the rest are static at their traced (x,y).
-constexpr float kArmY = 596.f;          // arm head sprite 21 Y (its X rides the column, init X 609 ~ centre 611)
-constexpr float kHandleY = 598.f;       // joystick handle sprite 13 Y (its X rides the column, init X 611)
+constexpr float kArmY = 596.f;          // degraded-marker arm Y (its X rides the column)
+constexpr float kHandleY = 598.f;       // joystick lever sprite 13 Y (field 0x190; its X rides the column, init 611)
+constexpr float kPanelX = 376.f, kPanelY = 198.f;           // display sprite 16/17 pos (fields 0x198/0x1a0)
 constexpr float kButtonOffX = 841.f, kButtonOffY = 638.f;   // magnet button sprite 7, magnet-off (box top-left)
 constexpr float kButtonOnX = 841.f,  kButtonOnY = 623.f;    // magnet button sprite 3, magnet-on variant
-constexpr float kArmInitX = 609.f, kColumnCentre = 611.f;   // sprite-21 anchor vs the arm-column centre
 
 struct Static { int idx; float x, y; };
-// The static control/decorative sprites of the default (magnet-off) branch.
-constexpr Static kStatics[] = {
-    {CraneView::kSprPanelHi,  376.f, 198.f}, {CraneView::kSprPanelLo, 376.f, 198.f},
-    {CraneView::kSprGauge,    841.f, 552.f}, {CraneView::kSprSideA,   203.f,  87.f},
-    {CraneView::kSprBtnPlate0,837.f, 639.f}, {CraneView::kSprBtnPlate1,837.f, 635.f},
-    {CraneView::kSprSideB,     26.f,  96.f}, {CraneView::kSprSideC,    87.f,  96.f},
-};
-// The extra sprites SetupControlSprites adds only while the magnet is on (the 0x220!=0 conditional block).
+// The extra sprites SetupControlSprites adds only while the magnet is on (the 0x220!=0 conditional block at 0x80d874):
+// the directional arrow buttons that appear once the magnet is energised. Positions traced from the add calls.
 constexpr Static kMagnetOnExtras[] = {
     {CraneView::kSprMagFx0, 435.f, 183.f}, {CraneView::kSprMagFx1, 435.f, 220.f},
     {CraneView::kSprMagFx2, 392.f, 197.f}, {CraneView::kSprMagFx3, 444.f, 185.f},
@@ -221,13 +215,17 @@ void CraneView::render(int W, int H) const {
     const float column = (float)crane_.column();
 
     if (sheetOk_) {
-        for (const Static& s : kStatics) drawSprite(s.idx, s.x, s.y, 1.f, W, H);
-        // The arm head and joystick handle ride the live arm column (field 0x21c); init anchors 609 / 611.
-        drawSprite(kSprArmHead, column + (kArmInitX - kColumnCentre), kArmY, 1.f, W, H);
-        drawSprite(kSprJoystick, column, kHandleY, 1.f, W, H);
-        // The magnet button shows its on/off variant; the on-variant also brings the magnet-fx sprites.
+        // SetupControlSprites (0x80d390) adds many sprites but ShowSprite(false) hides all but two at rest: the joystick
+        // lever (idx 13, field 0x190, pos 611,598) and the magnet button (idx 7 off / 3 on, field 0x1b8). The rest of
+        // the panel -- the cab, gauge and OFF/ON toggle -- is the single AddBgWindow background (bg 15); the remaining
+        // sprites are hidden hit regions or conditional states: idx 8/17 stay hidden, idx 18-23 are the sheet's magenta
+        // touch-marker cells (never drawn), idx 16 (field 0x1a0) is shown only while the magnet is on (0x220!=0), and
+        // the directional arrow buttons (idx 4,0,25,24,26) are added only in the magnet-on gate (0x80d874). Drawing the
+        // hidden sprites was what put the magenta squares and the duplicated panel on screen.
+        drawSprite(kSprJoystick, column, kHandleY, 1.f, W, H);   // the lever rides the live arm column
         if (on) {
             drawSprite(kSprButtonOn, kButtonOnX, kButtonOnY, 1.f, W, H);
+            drawSprite(kSprPanelLo, kPanelX, kPanelY, 1.f, W, H);   // idx 16: display lit (shown only magnet-on)
             for (const Static& s : kMagnetOnExtras) drawSprite(s.idx, s.x, s.y, 1.f, W, H);
         } else {
             drawSprite(kSprButtonOff, kButtonOffX, kButtonOffY, 1.f, W, H);
