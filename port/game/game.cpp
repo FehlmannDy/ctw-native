@@ -1771,19 +1771,25 @@ void Game::tick() {
         int mx, my;
         Host_GetMouse(&mx, &my);
         const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
-        int px = mx, py = my;
-        TransformTouch(4, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), px, py);   // mode 4: 1024x768 stretched
+        // Map the window pixel into the PDA's aspect-correct ortho (the exact inverse of Hud_BeginAspectOrtho): X spans
+        // [-H2, 1024+H2], Y spans [0,768]. This mirrors the render ortho so clicks line up with what is drawn.
+        const int sw = (int)OS_ScreenGetWidth(), sh = (int)OS_ScreenGetHeight();
+        const int h2 = Hud_AspectOrthoMargin(1024, 768, sw, sh);
+        float fx = sw > 0 ? (float)mx / sw * (1024.f + 2.f * h2) - h2 : 0.f;
+        float fy = sh > 0 ? (float)my / sh * 768.f : 0.f;
         if (pda.bodyLoaded()) {
-            // The framed PDA confines the app to the 480x320 device-screen hole (272,224)-(752,544); map the touch from
-            // the 1024x768 window space into that hole's own 1024x768 UI space so clicks line up with the scaled UI.
-            px = (int)((px - 272) / 480.f * 1024.f);
-            py = (int)((py - 224) / 320.f * 768.f);
+            // The framed PDA confines the app to the device-screen hole with a UNIFORM fit-by-height scale centred in
+            // the hole; invert that (pda.cpp render transform: ortho = holeOx + logical*s, s = 320/768) to the UI space.
+            const float s = 320.f / 768.f;
+            const float holeOx = 272.f + (480.f - 1024.f * s) * 0.5f;
+            fx = (fx - holeOx) / s;
+            fy = (fy - 224.f) / s;
         }
         pda::Touch t;
         t.down = down;
         t.pressed = down && !pdaTouchPrev_;   // the press (down) edge = a click this frame
-        t.x = (float)px;
-        t.y = (float)py;
+        t.x = fx;
+        t.y = fy;
         pdaTouchPrev_ = down;
         pda.handleTouch(t);
     }
@@ -2519,9 +2525,11 @@ void Game::render(int W, int H) {
                 }
             }
         }
-        Hud_BeginOrtho(1024, 768, W, H);   // stretch the PDA's 1024x768 space over the FULL window (matches the
-                                           // mouse mapping, TransformTouch mode 4) so clicks line up with what is drawn
-        Hud_Rect(0.f, 0.f, 1024.f, 768.f, 0x0A1420F0u);   // dark PDA backdrop over the frozen world
+        // Aspect-correct PDA ortho (SetAspectCorrectOrthoMatrix): the 1024x768 UI keeps its aspect on a wide display
+        // (round icons), with the extra horizontal units revealed as side margins. The framed PDA relies on this so
+        // the device screen is not stretched; the touch mapping below mirrors it (window -> this ortho).
+        const int pdaH2 = Hud_BeginAspectOrtho(1024, 768, W, H);
+        Hud_Rect(static_cast<float>(-pdaH2), 0.f, static_cast<float>(1024 + 2 * pdaH2), 768.f, 0x0A1420F0u);  // backdrop, incl. margins
         pda.render(1024, 768);
         Hud_End();
     }

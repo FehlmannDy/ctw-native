@@ -12,6 +12,15 @@ void Hud_Begin(int width, int height);   // ortho projection, pixels, origin top
 // viewport (the full window), instead of a viewport equal to the ortho. Used by the PDA so its 1024x768 space fills
 // the whole window (matching TransformTouch mode 4's window->1024x768 stretch, so mouse clicks line up).
 void Hud_BeginOrtho(int orthoW, int orthoH, int vpW, int vpH);
+// Aspect-correct ortho (cGlInterface::SetAspectCorrectOrthoMatrix, libGame.so 0x6d2c88): keeps the vertical span
+// [0,nominalH] and WIDENS the horizontal ortho to nominalH*vpW/vpH, centred on [0,nominalW], over a full vpW x vpH
+// viewport. Pixels-per-unit come out equal on both axes, so the nominalW x nominalH content keeps its aspect (round
+// circles) on a wide display, with the extra horizontal units revealed as side margins. Used by the framed PDA.
+// Returns the per-side horizontal margin (H2 units) so the caller can map window<->ortho consistently.
+int Hud_BeginAspectOrtho(int nominalW, int nominalH, int vpW, int vpH);
+// The per-side horizontal ortho margin Hud_BeginAspectOrtho would use (H2 = trunc((nominalH*vpW/vpH - nominalW)/2)),
+// without touching GL state -- for window<->ortho touch mapping.
+int Hud_AspectOrthoMargin(int nominalW, int nominalH, int vpW, int vpH);
 void Hud_End();
 void Hud_Text(float x, float y, float scale, uint32_t rgba, const std::string& utf8);
 // Game strings (UTF-16 with the game's colour tags): the line breaks for maxWidth pixels, and drawing

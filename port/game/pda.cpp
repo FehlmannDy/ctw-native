@@ -30,6 +30,7 @@ uint16_t u16le(const std::vector<uint8_t>& t, int i) {
 // quad = (272,224) 480x320 (0x110..0x2f0, 0xe0..0x220). The hosted app is clipped to this and its 1024x768 UI scaled
 // into it (SetupZoomProjectionMatrix), matching the screen window of the 0xf7c frame.
 constexpr float kScreenX = 272.f, kScreenY = 224.f, kScreenW = 480.f, kScreenH = 320.f;
+constexpr float kHoleScale = kScreenH / 768.f;   // uniform UI->hole scale (fit by height, 4:3 UI into the 3:2 hole)
 // Draw one SS_AlwaysLoaded sprite by its index, reproducing GameplayHud::sprite (gamehud.cpp): the loose
 // ss_alwaysloaded.png is 2x the sheet's layout space (SpriteSet::pngScaleFor), so texels are the stored
 // coordinate doubled; vertices span the sprite's own size about its stored offX/offY handle, in the HUD's
@@ -1052,14 +1053,25 @@ void Pda::render(int width, int height) const {
     if (framed) {
         const int sw = static_cast<int>(OS_ScreenGetWidth()), sh = static_cast<int>(OS_ScreenGetHeight());
         if (sw > 0 && sh > 0) {
+            // The hole in window pixels, via the aspect-correct ortho->window map (Hud_BeginAspectOrtho): X spans
+            // [-h2, 1024+h2] over the window, Y spans [0,768]. (A plain kScreenX/1024 map assumed the old stretch.)
+            const int h2 = Hud_AspectOrthoMargin(1024, 768, sw, sh);
+            const float orthoW = 1024.f + 2.f * h2;
+            auto winX = [&](float ox) { return (ox + h2) / orthoW * sw; };
+            auto winY = [&](float oy) { return oy / 768.f * sh; };
+            const int x0 = static_cast<int>(winX(kScreenX)), x1 = static_cast<int>(winX(kScreenX + kScreenW));
+            const int y0 = static_cast<int>(winY(kScreenY)), y1 = static_cast<int>(winY(kScreenY + kScreenH));
             glEnable(GL_SCISSOR_TEST);
-            glScissor(static_cast<int>(kScreenX / 1024.f * sw), static_cast<int>(sh - (kScreenY + kScreenH) / 768.f * sh),
-                      static_cast<int>(kScreenW / 1024.f * sw), static_cast<int>(kScreenH / 768.f * sh));
+            glScissor(x0, sh - y1, x1 - x0, y1 - y0);   // GL scissor origin is bottom-left
         }
+        // Fit the 1024x768 UI into the 480x320 hole with ONE uniform scale (cPda::Render's SetAspectCorrectOrthoMatrix
+        // is aspect-correct -- round icons stay round). 768-tall is the limiting axis of the 4:3 UI in the 3:2 hole, so
+        // scale by 320/768 and centre horizontally (a thin pillarbox). An independent x/y scale (480/1024 x, 320/768 y)
+        // squished circles into ellipses, which the original does not do.
         glMatrixMode(GL_MODELVIEW);
         glPushMatrix();
-        glTranslatef(kScreenX, kScreenY, 0.f);
-        glScalef(kScreenW / 1024.f, kScreenH / 768.f, 1.f);
+        glTranslatef(kScreenX + (kScreenW - 1024.f * kHoleScale) * 0.5f, kScreenY, 0.f);
+        glScalef(kHoleScale, kHoleScale, 1.f);
     }
 
     if (app_)

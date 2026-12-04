@@ -51,6 +51,28 @@ void Hud_BeginOrtho(int orthoW, int orthoH, int vpW, int vpH) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+int Hud_AspectOrthoMargin(int nominalW, int nominalH, int vpW, int vpH) {
+    // SetAspectCorrectOrthoMatrix (0x6d2c88): V = floor(nominalH * vpW / vpH); H2 = trunc((V - nominalW)/2).
+    const int V = vpH > 0 ? (nominalH * vpW) / vpH : nominalW;
+    return (V - nominalW) / 2;   // C integer division truncates toward zero, matching the binary's csel/asr idiom
+}
+
+int Hud_BeginAspectOrtho(int nominalW, int nominalH, int vpW, int vpH) {
+    const int h2 = Hud_AspectOrthoMargin(nominalW, nominalH, vpW, vpH);
+    glViewport(0, 0, vpW, vpH);                 // full window; the aspect correction is in the ortho, not the viewport
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(-h2, nominalW + h2, nominalH, 0, -1, 1);   // widened X, fixed Y span, origin top-left
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    return h2;
+}
+
 void Hud_End() {
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
